@@ -13,15 +13,19 @@ COMMAND_DATA_ERROR = 0x0007
 
 MAX_UINT16_VALUE = 0xFFFF
 MAX_FDX_SEQUENCE_NUMBER = 0x7FFF
-MAX_UDP_DATAGRAM_SIZE = 65535
+MAX_UDP_PAYLOAD_SIZE = 65507
+MAX_UDP_RECEIVE_BUFFER_SIZE = 65535
 FDX_COMMAND_COUNT = 1
-FDX_RESERVED_FIELD = 0
+FDX_PROTOCOL_FLAGS = 0
 
 _HEADER = struct.Struct("<QBBHHH")
 _COMMAND_HEADER = struct.Struct("<HH")
 _DATA_REQUEST_COMMAND = struct.Struct("<HHH")
 _DATA_EXCHANGE_COMMAND = struct.Struct("<HHHH")
 _DATA_EXCHANGE_BODY_HEADER = struct.Struct("<HH")
+MAX_FDX_DATA_SIZE = (
+    MAX_UDP_PAYLOAD_SIZE - _HEADER.size - _DATA_EXCHANGE_COMMAND.size
+)
 
 
 class FdxProtocolError(ValueError):
@@ -49,13 +53,19 @@ def _build_packet(command, sequence_number):
         raise ValueError(
             f"FDX sequence number must be between 1 and {MAX_FDX_SEQUENCE_NUMBER}"
         )
+    packet_size = _HEADER.size + len(command)
+    if packet_size > MAX_UDP_PAYLOAD_SIZE:
+        raise ValueError(
+            f"FDX datagram exceeds the maximum UDP payload size "
+            f"({MAX_UDP_PAYLOAD_SIZE} bytes)"
+        )
     header = _HEADER.pack(
         FDX_SIGNATURE,
         FDX_MAJOR_VERSION,
         FDX_MINOR_VERSION,
         FDX_COMMAND_COUNT,
         sequence_number,
-        FDX_RESERVED_FIELD,
+        FDX_PROTOCOL_FLAGS,
     )
     return header + command
 
@@ -90,8 +100,8 @@ def parse_datagram(packet):
     if len(packet) < _HEADER.size:
         raise FdxProtocolError("FDX datagram is shorter than its header")
 
-    signature, major, _minor, command_count, _sequence, _reserved = _HEADER.unpack_from(
-        packet
+    signature, major, _minor, command_count, _sequence, _protocol_flags = (
+        _HEADER.unpack_from(packet)
     )
     if signature != FDX_SIGNATURE:
         raise FdxProtocolError("FDX signature does not match")
@@ -160,7 +170,7 @@ class FdxClient:
         self._socket.settimeout(timeout)
         try:
             while True:
-                response = self._socket.recv(MAX_UDP_DATAGRAM_SIZE)
+                response = self._socket.recv(MAX_UDP_RECEIVE_BUFFER_SIZE)
                 for exchange in parse_datagram(response):
                     if exchange.group_id == group_id:
                         return exchange.data

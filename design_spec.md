@@ -220,6 +220,8 @@ FDX通信はUDPです。`FdxClient`が設定された`fdx_host` / `fdx_port`に�
 
 UDP送信にはSerial senderのような処理完了応答がないため、`send_fdx`は送信後のACKを待ちません。`wait_for_fdx`はDataRequestを繰り返し、指定group IDの応答データが期待バイト列と一致するまで待機します。
 
+FDXデータグラムはUDPペイロード上限（65,507バイト）を超えられません。このため、16バイトのFDXヘッダーと8バイトのDataExchangeヘッダーを含めた`send_fdx.data_hex`および`wait_for_fdx.data_hex`の最大サイズは65,483バイトで、実行前に検証されます。
+
 ## 6. 起動・終了フロー
 
 1. CLI引数を解析します。プロファイル形式では`--profile`と`--scenario`、直接指定形式では`--config`と`--scenario`を使用します。

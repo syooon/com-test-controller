@@ -7,8 +7,12 @@ import threading
 import unittest
 from pathlib import Path
 
-from com_test_controller.controler import ControlRunner, load_config
-from com_test_controller.fdx import build_data_exchange
+from com_test_controller.controler import (
+    ControlRunner,
+    load_config,
+    validate_scenario,
+)
+from com_test_controller.fdx import MAX_FDX_DATA_SIZE, build_data_exchange
 
 
 class FdxControllerTests(unittest.TestCase):
@@ -112,7 +116,36 @@ class FdxControllerTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            runner = ControlRunner(load_config(config_path, explicit=True))
+            config = load_config(config_path, explicit=True)
+            oversized_scenario = {
+                "steps": [
+                    {
+                        "type": "send_fdx",
+                        "sender": "fdx_tx",
+                        "group_id": 1,
+                        "data_hex": (b"\x00" * (MAX_FDX_DATA_SIZE + 1)).hex(),
+                    }
+                ]
+            }
+            with self.assertRaisesRegex(ValueError, "send_fdx.data_hexが長すぎます"):
+                validate_scenario(oversized_scenario, config)
+            oversized_response = {
+                "steps": [
+                    {
+                        "type": "wait_for_fdx",
+                        "receiver": "fdx_rx",
+                        "group_id": 1,
+                        "data_hex": (b"\x00" * (MAX_FDX_DATA_SIZE + 1)).hex(),
+                    }
+                ]
+            }
+            with self.assertRaisesRegex(
+                ValueError,
+                "wait_for_fdx.data_hexが長すぎます",
+            ):
+                validate_scenario(oversized_response, config)
+
+            runner = ControlRunner(config)
             try:
                 self.assertEqual(runner.run(scenario_path), 0)
             finally:

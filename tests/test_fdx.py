@@ -32,6 +32,22 @@ class FdxPacketTests(unittest.TestCase):
             struct.pack("<HHH", 6, 0x0006, 1),
         )
 
+    def test_data_exchange_respects_maximum_udp_payload_size(self):
+        max_data_size = 65507 - 16 - 8
+        packet = build_data_exchange(
+            1,
+            b"\x00" * max_data_size,
+            sequence_number=1,
+        )
+
+        self.assertEqual(len(packet), 65507)
+        with self.assertRaisesRegex(ValueError, "maximum UDP payload size"):
+            build_data_exchange(
+                1,
+                b"\x00" * (max_data_size + 1),
+                sequence_number=1,
+            )
+
     def test_rejects_datagram_with_invalid_signature(self):
         packet = bytearray(build_data_request(1, sequence_number=1))
         packet[0] ^= 0xFF

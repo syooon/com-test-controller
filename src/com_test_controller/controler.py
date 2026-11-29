@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from com_test_controller.config_utils import read_json_object, resolve_path as _resolve_path
-from com_test_controller.fdx import FdxClient
+from com_test_controller.fdx import FdxClient, MAX_FDX_DATA_SIZE
 from com_test_controller.serial.line_endings import (
     DEFAULT_LINE_ENDING,
     require_line_ending,
@@ -807,7 +807,7 @@ def validate_scenario(
                 ) from exc
             if not data:
                 raise ValueError(f"step {index}: send_fdx.data_hexは空にできません")
-            if len(data) > 0xFFFF - 8:
+            if len(data) > MAX_FDX_DATA_SIZE:
                 raise ValueError(f"step {index}: send_fdx.data_hexが長すぎます")
 
         elif step_type == "wait":
@@ -878,12 +878,15 @@ def validate_scenario(
                 allow_newline=False,
             )
             try:
-                if not bytes.fromhex(data_hex):
+                data = bytes.fromhex(data_hex)
+                if not data:
                     raise ValueError("empty")
             except ValueError as exc:
                 raise ValueError(
                     f"step {index}: wait_for_fdx.data_hexは空でない16進数で指定してください"
                 ) from exc
+            if len(data) > MAX_FDX_DATA_SIZE:
+                raise ValueError(f"step {index}: wait_for_fdx.data_hexが長すぎます")
             if "timeout_ms" in step:
                 require_number(
                     step["timeout_ms"],

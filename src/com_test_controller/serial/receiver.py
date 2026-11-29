@@ -10,6 +10,11 @@ from pathlib import Path
 
 import serial
 from com_test_controller.config_utils import read_json_object, resolve_path as _resolve_path
+from com_test_controller.serial.line_endings import (
+    DEFAULT_LINE_ENDING,
+    extract_complete_lines,
+    require_line_ending as _require_line_ending,
+)
 from com_test_controller.logging_utils import (
     clear_logger_handlers,
     make_console_handler,
@@ -40,6 +45,7 @@ REQUIRED_CONFIG_KEYS = frozenset(
         "notify_timeout",
     }
 )
+OPTIONAL_CONFIG_KEYS = frozenset({"line_ending"})
 
 
 @dataclass(frozen=True)
@@ -54,6 +60,7 @@ class ReceiverConfig:
     control_host: str
     control_port: int
     notify_timeout: float
+    line_ending: str
 
 
 def load_config(config_path=None):
@@ -68,7 +75,7 @@ def load_config(config_path=None):
         explicit=True,
     )
     missing_keys = REQUIRED_CONFIG_KEYS - set(raw)
-    unknown_keys = set(raw) - REQUIRED_CONFIG_KEYS
+    unknown_keys = set(raw) - REQUIRED_CONFIG_KEYS - OPTIONAL_CONFIG_KEYS
     if missing_keys:
         raise ValueError(f"receiver設定に必須キーが不足しています: {sorted(missing_keys)}")
     if unknown_keys:
@@ -100,6 +107,9 @@ def load_config(config_path=None):
         notify_timeout=_require_number(
             raw["notify_timeout"], "notify_timeout", allow_zero=False
         ),
+        line_ending=_require_line_ending(
+            raw.get("line_ending", DEFAULT_LINE_ENDING)
+        ),
     )
 
 
@@ -115,7 +125,7 @@ def load_normalized_config(config_path):
         explicit=True,
     )
     missing_keys = REQUIRED_CONFIG_KEYS - set(raw)
-    unknown_keys = set(raw) - REQUIRED_CONFIG_KEYS
+    unknown_keys = set(raw) - REQUIRED_CONFIG_KEYS - OPTIONAL_CONFIG_KEYS
     if missing_keys:
         raise ValueError(
             f"正規化済みreceiver設定にキーが不足しています: {sorted(missing_keys)}"
@@ -149,6 +159,9 @@ def load_normalized_config(config_path):
         ),
         notify_timeout=_require_number(
             raw["notify_timeout"], "notify_timeout", allow_zero=False
+        ),
+        line_ending=_require_line_ending(
+            raw.get("line_ending", DEFAULT_LINE_ENDING)
         ),
     )
 
@@ -274,7 +287,14 @@ def log_received_line(data, data_logger):
 # ============================================================
 
 
-def receive_loop(ser, data_logger, err_logger, notifier, stop_event):
+def receive_loop(
+    ser,
+    data_logger,
+    err_logger,
+    notifier,
+    stop_event,
+    line_ending=DEFAULT_LINE_ENDING,
+):
     buffer = bytearray()
 
     try:
@@ -288,15 +308,7 @@ def receive_loop(ser, data_logger, err_logger, notifier, stop_event):
 
             buffer.extend(data)
 
-            # LF単位で分割
-            while True:
-                pos = buffer.find(b"\n")
-                if pos < 0:
-                    break
-
-                line = bytes(buffer[: pos + 1])
-                del buffer[: pos + 1]
-
+            for line in extract_complete_lines(buffer, line_ending):
                 # ログ記録
                 log_received_line(line, data_logger)
 
@@ -370,6 +382,7 @@ def main(port=None, baudrate=None, config_path=None, normalized_config=False):
                 err_logger,
                 notifier,
                 stop_event,
+                config.line_ending,
             )
 
     except serial.SerialException:

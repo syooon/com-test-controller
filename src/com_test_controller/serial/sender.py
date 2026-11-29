@@ -27,6 +27,11 @@ from com_test_controller.validation import (
     require_number as _require_number,
     require_str as _require_str,
 )
+from com_test_controller.serial.line_endings import (
+    DEFAULT_LINE_ENDING,
+    get_line_ending_bytes,
+    require_line_ending as _require_line_ending,
+)
 
 # ============================================================
 # デフォルト設定
@@ -41,6 +46,7 @@ DEFAULT_CONFIG = {
     "baudrate": 115200,
     "serial_timeout": 1,
     "write_timeout": 10,
+    "line_ending": DEFAULT_LINE_ENDING,
     "tcp_host": "127.0.0.1",
     "tcp_port": 5000,
     "tcp_backlog": 5,
@@ -58,6 +64,7 @@ class SenderConfig:
     baudrate: int
     serial_timeout: float
     write_timeout: float
+    line_ending: str
     tcp_host: str
     tcp_port: int
     tcp_backlog: int
@@ -100,6 +107,7 @@ def load_config(config_path=None, *, explicit=False):
         write_timeout=_require_number(
             merged["write_timeout"], "write_timeout", allow_zero=True
         ),
+        line_ending=_require_line_ending(merged["line_ending"]),
         tcp_host=_require_str(merged["tcp_host"], "tcp_host"),
         tcp_port=_require_int(
             merged["tcp_port"], "tcp_port", min_value=1, max_value=65535
@@ -149,6 +157,7 @@ def load_normalized_config(config_path):
         write_timeout=_require_number(
             raw["write_timeout"], "write_timeout", allow_zero=True
         ),
+        line_ending=_require_line_ending(raw["line_ending"]),
         tcp_host=_require_str(raw["tcp_host"], "tcp_host"),
         tcp_port=_require_int(
             raw["tcp_port"], "tcp_port", min_value=1, max_value=65535
@@ -263,8 +272,8 @@ def send_data(ser, data):
     return written
 
 
-def send_text(ser, text):
-    data = (text + "\n").encode("utf-8")
+def send_text(ser, text, line_ending=DEFAULT_LINE_ENDING):
+    data = text.encode("utf-8") + get_line_ending_bytes(line_ending)
     return send_data(ser, data)
 
 
@@ -295,6 +304,7 @@ def send_file(
     filename,
     encoding="utf-8",
     chunk_size=DEFAULT_CONFIG["chunk_size"],
+    line_ending=DEFAULT_LINE_ENDING,
 ):
     path = Path(filename).expanduser()
 
@@ -319,7 +329,7 @@ def send_file(
     with path.open("r", encoding=encoding, newline=None) as file:
         for line in file:
             text = line[:-1] if line.endswith("\n") else line
-            sent += send_text(ser, text)
+            sent += send_text(ser, text, line_ending)
 
     ser.flush()
 
@@ -340,8 +350,8 @@ def send_file(
 # ============================================================
 
 HELP_TEXT = """Commands:
-  send <text>                         Send UTF-8 text with LF
-  sendfile <file>                     Send each UTF-8 text line with LF
+  send <text>                         Send UTF-8 text with configured line ending
+  sendfile <file>                     Send each text line with configured line ending
   sendfile <file> --encoding <name>   Decode text lines with the specified encoding
   wait <milliseconds>                Wait for the specified time
   ping                                Health check (responds "OK: pong")
@@ -387,6 +397,7 @@ def process_command(
     allow_exit=False,
     stop_event=None,
     chunk_size=DEFAULT_CONFIG["chunk_size"],
+    line_ending=DEFAULT_LINE_ENDING,
 ):
     """1コマンドを実行する。(keep_running, success, message)を返す。"""
 
@@ -406,7 +417,7 @@ def process_command(
                 raise ValueError("Usage: send <text>")
 
             text = " ".join(args[1:])
-            count = send_text(ser, text)
+            count = send_text(ser, text, line_ending)
 
             return True, True, f"OK: {count} bytes sent"
 
@@ -422,6 +433,7 @@ def process_command(
                 filename,
                 encoding=encoding,
                 chunk_size=chunk_size,
+                line_ending=line_ending,
             )
 
             return True, True, f"OK: {count} bytes sent"
@@ -579,6 +591,7 @@ class SenderApp:
                                 allow_exit=False,
                                 stop_event=self.stop_event,
                                 chunk_size=self.config.chunk_size,
+                                line_ending=self.config.line_ending,
                             )
 
                         response = message.replace("\r", " ").replace("\n", " ")
@@ -717,6 +730,7 @@ class SenderApp:
                             allow_exit=True,
                             stop_event=self.stop_event,
                             chunk_size=self.config.chunk_size,
+                            line_ending=self.config.line_ending,
                         )
 
                     if message and message != "EXIT":

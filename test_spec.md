@@ -39,6 +39,7 @@ uv run python -m compileall -q src tests
 | `tests/test_fdx.py` | 4 | FDX DataExchange生成・解析、DataRequest生成、不正署名の拒否、UDP応答データの取得 |
 | `tests/test_fdx_controller.py` | 1 | ControllerシナリオからFDX送信・DataRequest・応答照合までをローカルUDPモックで統合検証。送受信ログも確認 |
 | `tests/test_profiles.py` | 5 | プロファイルとシナリオのパス解決、既存の明示パス指定、プロファイル外パスの拒否、`basic-serial`設定・シナリオ検証、`send_file.file`のシナリオ基準解決 |
+| `tests/test_serial_line_endings.py` | 7 | Serial senderの送信改行、ファイル送信改行、receiverの分割、設定値の検証と既定値 |
 
 ## 4. テストの分離と副作用
 

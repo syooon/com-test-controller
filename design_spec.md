@@ -57,7 +57,8 @@ flowchart LR
 | :--- | :--- |
 | `controler.py` | CLI、設定・シナリオの読み込みと検証、ステップ実行、Serial子プロセス管理、FDX UDPクライアント管理、実行ログ管理 |
 | `serial/sender.py` | TCPコマンドを受け取り、シリアルポートへテキストまたはファイル内容を送信 |
-| `serial/receiver.py` | シリアル受信、LF単位の分割、受信ログ記録、controllerへのTCP通知 |
+| `serial/receiver.py` | シリアル受信、設定された改行コード単位の分割、受信ログ記録、controllerへのTCP通知 |
+| `serial/line_endings.py` | CR / LF / CRLFのバイト表現、受信データの区切り処理 |
 | `fdx.py` | FDX UDPパケットの生成・解析とCANoe向けUDPクライアント |
 | `validation.py` | 設定値・シナリオ値の型と範囲の検証 |
 | `config_utils.py` | JSON設定の読み込み・マージ、相対パス解決 |
@@ -120,7 +121,7 @@ uv run com-test-controller --config configs/config.json --scenario scenarios/sce
 
 #### `senders`
 
-各senderは`name`で識別し、`transport`は省略時に`serial`です。FDX senderは`transport: "fdx"`とし、`fdx_host`と`fdx_port`を指定します。FDXの接続先IPアドレスとUDPポートはsenderごとに設定できます。
+各senderは`name`で識別し、`transport`は省略時に`serial`です。Serial senderは`line_ending`を個別に指定でき、receiverと通信する場合は双方の設定を一致させます。FDX senderは`transport: "fdx"`とし、`fdx_host`と`fdx_port`を指定します。FDXの接続先IPアドレスとUDPポートはsenderごとに設定できます。
 
 | キー | 適用先 | 説明 |
 | :--- | :--- | :--- |
@@ -128,6 +129,7 @@ uv run com-test-controller --config configs/config.json --scenario scenarios/sce
 | `base_dir` | 全sender | 相対パス基準。`null`なら設定ファイルのあるディレクトリ |
 | `serial_port`, `baudrate` | Serial | シリアルデバイスと通信速度 |
 | `serial_timeout`, `write_timeout` | Serial | シリアル読み書きタイムアウト（秒） |
+| `line_ending` | Serial | 送信時の改行コード。`CR`、`LF`、`CRLF`。既定値は`LF` |
 | `tcp_host`, `tcp_port` | Serial | controllerから接続するsender TCP待受先 |
 | `tcp_backlog`, `tcp_accept_timeout` | Serial | TCP接続待ち行列とacceptタイムアウト |
 | `chunk_size` | Serial | シリアル送信チャンクサイズ |
@@ -143,6 +145,7 @@ Serial senderの`tcp_host`と`tcp_port`は省略可能で、`control.sender_host
 | キー | 適用先 | 説明 |
 | :--- | :--- | :--- |
 | `port`, `baudrate`, `timeout` | Serial | シリアルデバイス、通信速度、読み込みタイムアウト（秒） |
+| `line_ending` | Serial | 受信データの区切りコード。`CR`、`LF`、`CRLF`。既定値は`LF` |
 | `control_host`, `control_port` | Serial | controller側のTCP通知先 |
 | `notify_timeout` | Serial | 通知接続タイムアウト（秒） |
 | `fdx_host`, `fdx_port` | FDX | CANoeのIPv4アドレスとFDX UDPポート |
@@ -199,11 +202,11 @@ ControllerはsenderごとにTCP接続を再利用し、UTF-8の1行コマンド�
 | 成功応答 | `OK: <message>\n` |
 | 失敗応答 | `ERROR: <message>\n` |
 
-`send_text`は`send <text>`、`send_file`は`sendfile <path> [--encoding <name>]`に変換されます。senderはシリアル書き込みと`flush()`完了後に成功応答を返します。`SenderClient`は送信前に接続状態を確認し、接続エラー時は1回再接続を試します。応答タイムアウト時は実行結果が不明なためコマンドを再送せず、接続を閉じます。
+`send_text`は`send <text>`、`send_file`は`sendfile <path> [--encoding <name>]`に変換されます。各Serial senderの`line_ending`設定に従い、送信テキストとファイル各行の末尾へ`CR`、`LF`、または`CRLF`を付加します。senderはシリアル書き込みと`flush()`完了後に成功応答を返します。`SenderClient`は送信前に接続状態を確認し、接続エラー時は1回再接続を試します。応答タイムアウト時は実行結果が不明なためコマンドを再送せず、接続を閉じます。
 
 ### 5.2 Serial receiverからController
 
-receiverはシリアル入力をLF単位で分割し、各行を受信データログに記録します。Controllerへの通知は、receiver名と元データの16進表現を含むUTF-8 JSON行です。
+receiverは設定された`line_ending`（`CR`、`LF`、`CRLF`）でシリアル入力を分割し、各行を受信データログに記録します。Controllerへの通知は、receiver名と区切りコードを含む元データの16進表現を含むUTF-8 JSON行です。
 
 ```json
 {"name":"receiver1","hex":"3132330a"}

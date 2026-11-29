@@ -17,8 +17,12 @@ import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from com_test_controller.fdx import FdxClient
 from com_test_controller.config_utils import read_json_object, resolve_path as _resolve_path
+from com_test_controller.fdx import FdxClient
+from com_test_controller.serial.line_endings import (
+    DEFAULT_LINE_ENDING,
+    require_line_ending,
+)
 from com_test_controller.logging_utils import (
     clear_logger_handlers,
     make_console_handler,
@@ -59,6 +63,7 @@ DEFAULT_SENDER_CONFIG = {
     "baudrate": 115200,
     "serial_timeout": 1,
     "write_timeout": 10,
+    "line_ending": DEFAULT_LINE_ENDING,
     "tcp_host": "127.0.0.1",
     "tcp_port": 5000,
     "tcp_backlog": 5,
@@ -86,6 +91,7 @@ REQUIRED_SERIAL_RECEIVER_CONFIG_KEYS = frozenset(
         "notify_timeout",
     }
 )
+OPTIONAL_SERIAL_RECEIVER_CONFIG_KEYS = frozenset({"line_ending"})
 REQUIRED_FDX_CONFIG_KEYS = frozenset({"fdx_host", "fdx_port"})
 SENDER_TRANSPORT_CONFIG_KEYS = frozenset(
     {"transport", "fdx_host", "fdx_port"}
@@ -265,6 +271,10 @@ def _parse_senders_section(raw, anchor_dir, default_host, default_port):
             require_int(normalized["baudrate"], f"senders.{name}.baudrate", min_value=1)
             require_number(normalized["serial_timeout"], f"senders.{name}.serial_timeout", allow_zero=True)
             require_number(normalized["write_timeout"], f"senders.{name}.write_timeout", allow_zero=True)
+            normalized["line_ending"] = require_line_ending(
+                normalized["line_ending"],
+                f"senders.{name}.line_ending",
+            )
             require_int(normalized["tcp_backlog"], f"senders.{name}.tcp_backlog", min_value=1)
             require_number(normalized["tcp_accept_timeout"], f"senders.{name}.tcp_accept_timeout", allow_zero=False)
             require_int(normalized["chunk_size"], f"senders.{name}.chunk_size", min_value=1)
@@ -343,6 +353,8 @@ def _parse_receivers_section(raw, anchor_dir):
             | set(REQUIRED_SERIAL_RECEIVER_CONFIG_KEYS)
             | set(RECEIVER_CONFIG_OPTIONAL_KEYS)
         )
+        if transport == "serial":
+            allowed_keys.update(OPTIONAL_SERIAL_RECEIVER_CONFIG_KEYS)
         missing_keys = required_keys - set(cfg)
         unknown_keys = set(cfg) - allowed_keys
         if missing_keys:
@@ -366,6 +378,10 @@ def _parse_receivers_section(raw, anchor_dir):
         normalized["name"] = name
 
         if transport == "serial":
+            normalized["line_ending"] = require_line_ending(
+                cfg.get("line_ending", DEFAULT_LINE_ENDING),
+                f"receivers.{name}.line_ending",
+            )
             require_str(normalized["port"], f"receivers.{name}.port", allow_empty=False)
             require_int(normalized["baudrate"], f"receivers.{name}.baudrate", min_value=1)
             require_number(normalized["timeout"], f"receivers.{name}.timeout", allow_zero=True)
@@ -1999,6 +2015,7 @@ class ControlRunner:
                     for key, value in rcfg.items()
                     if key in REQUIRED_RECEIVER_BASE_CONFIG_KEYS
                     | REQUIRED_SERIAL_RECEIVER_CONFIG_KEYS
+                    | OPTIONAL_SERIAL_RECEIVER_CONFIG_KEYS
                     | {"name"}
                 }
                 cfg_path = write_temp_config(serial_config, f"receiver_{name}_")

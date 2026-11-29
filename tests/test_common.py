@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from com_test_controller.common import make_console_handler, make_file_handler
+from com_test_controller.logging_utils import make_console_handler, make_file_handler
 
 
 class LogFormatterTests(unittest.TestCase):

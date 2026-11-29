@@ -59,7 +59,9 @@ flowchart LR
 | `serial/sender.py` | TCPコマンドを受け取り、シリアルポートへテキストまたはファイル内容を送信 |
 | `serial/receiver.py` | シリアル受信、LF単位の分割、受信ログ記録、controllerへのTCP通知 |
 | `fdx.py` | FDX UDPパケットの生成・解析とCANoe向けUDPクライアント |
-| `common.py` | 設定値検証、JSON読み込み、相対パス解決、ログハンドラー生成 |
+| `validation.py` | 設定値・シナリオ値の型と範囲の検証 |
+| `config_utils.py` | JSON設定の読み込み・マージ、相対パス解決 |
+| `logging_utils.py` | ログハンドラーとログフォーマッターの生成 |
 
 FDXのみを使う構成ではSerial用子プロセスとSerial用TCPサーバーは起動しません。Serial receiverが1台以上ある場合にのみ、controller側で`ReceiverTCPServer`を起動します。
 

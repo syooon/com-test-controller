@@ -18,17 +18,18 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from com_test_controller.fdx import FdxClient
-from com_test_controller.common import (
+from com_test_controller.config_utils import read_json_object, resolve_path as _resolve_path
+from com_test_controller.logging_utils import (
     clear_logger_handlers,
     make_console_handler,
     make_file_handler,
     make_json_file_handler,
-    read_json_object,
+)
+from com_test_controller.validation import (
     require_bool,
     require_int,
     require_number,
     require_str,
-    resolve_path as _resolve_path,
 )
 
 # ============================================================

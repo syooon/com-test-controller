@@ -9,15 +9,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import serial
-from com_test_controller.common import (
+from com_test_controller.config_utils import read_json_object, resolve_path as _resolve_path
+from com_test_controller.logging_utils import (
     clear_logger_handlers,
     make_console_handler,
     make_file_handler,
-    read_json_object,
+)
+from com_test_controller.validation import (
     require_int as _require_int,
     require_number as _require_number,
     require_str as _require_str,
-    resolve_path as _resolve_path,
 )
 
 # ============================================================

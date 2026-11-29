@@ -147,10 +147,10 @@ class ControlConfig:
     log_file: Path
     control_host: str
     control_port: int
-    startup_timeout: float
-    shutdown_timeout: float
-    connect_timeout: float
-    default_send_timeout: float
+    startup_timeout_ms: float
+    shutdown_timeout_ms: float
+    connect_timeout_ms: float
+    default_send_timeout_ms: float
     senders: dict = field(default_factory=dict)
     receivers: dict = field(default_factory=dict)
 
@@ -487,33 +487,25 @@ def load_config(config_path=None, *, explicit=False):
         log_file=log_file,
         control_host=control_host,
         control_port=control_port,
-        startup_timeout=float(
-            require_number(
-                merged_control["startup_timeout_ms"],
-                "control.startup_timeout_ms",
-                allow_zero=False,
-            ) / 1000
+        startup_timeout_ms=require_number(
+            merged_control["startup_timeout_ms"],
+            "control.startup_timeout_ms",
+            allow_zero=False,
         ),
-        shutdown_timeout=float(
-            require_number(
-                merged_control["shutdown_timeout_ms"],
-                "control.shutdown_timeout_ms",
-                allow_zero=False,
-            ) / 1000
+        shutdown_timeout_ms=require_number(
+            merged_control["shutdown_timeout_ms"],
+            "control.shutdown_timeout_ms",
+            allow_zero=False,
         ),
-        connect_timeout=float(
-            require_number(
-                merged_control["connect_timeout_ms"],
-                "control.connect_timeout_ms",
-                allow_zero=False,
-            ) / 1000
+        connect_timeout_ms=require_number(
+            merged_control["connect_timeout_ms"],
+            "control.connect_timeout_ms",
+            allow_zero=False,
         ),
-        default_send_timeout=float(
-            require_number(
-                merged_control["default_send_timeout_ms"],
-                "control.default_send_timeout_ms",
-                allow_zero=False,
-            ) / 1000
+        default_send_timeout_ms=require_number(
+            merged_control["default_send_timeout_ms"],
+            "control.default_send_timeout_ms",
+            allow_zero=False,
         ),
         senders=senders,
         receivers=receivers,
@@ -681,7 +673,7 @@ def validate_scenario(
         "settings",
     )
     if default_send_timeout_ms is None:
-        default_send_timeout_ms = config.default_send_timeout * 1000
+        default_send_timeout_ms = config.default_send_timeout_ms
 
     require_bool(
         settings.get("stop_on_error", True),
@@ -1310,7 +1302,7 @@ class ControlRunner:
                     scfg["tcp_host"],
                     scfg["tcp_port"],
                     name=name,
-                    connect_timeout=self.config.connect_timeout,
+                    connect_timeout=self.config.connect_timeout_ms / 1000,
                 )
                 for name, scfg in self.config.senders.items()
                 if scfg.get("transport", "serial") == "serial"
@@ -1391,7 +1383,7 @@ class ControlRunner:
         client = self.sender_clients[sender_name]
 
         if timeout is None:
-            timeout = self.config.default_send_timeout
+            timeout = self.config.default_send_timeout_ms / 1000
 
         require_str(text, "send.text", allow_newline=False)
 
@@ -1453,7 +1445,7 @@ class ControlRunner:
         client = self.sender_clients[sender_name]
 
         if timeout is None:
-            timeout = self.config.default_send_timeout
+            timeout = self.config.default_send_timeout_ms / 1000
 
         filename = require_str(
             str(filename),
@@ -1503,7 +1495,7 @@ class ControlRunner:
         """指定sender.pyのTCPサーバーが起動するまで待機し、常時接続を確立する"""
 
         if timeout is None:
-            timeout = self.config.startup_timeout
+            timeout = self.config.startup_timeout_ms / 1000
 
         client = self.sender_clients[sender_name]
         process = self.sender_processes.get(sender_name)
@@ -1553,7 +1545,7 @@ class ControlRunner:
             stop_process(
                 proc,
                 f"receiver.py[{name}]",
-                self.config.shutdown_timeout,
+                self.config.shutdown_timeout_ms / 1000,
             )
         self.receiver_processes.clear()
 
@@ -1561,7 +1553,7 @@ class ControlRunner:
             stop_process(
                 proc,
                 f"sender.py[{name}]",
-                self.config.shutdown_timeout,
+                self.config.shutdown_timeout_ms / 1000,
             )
         self.sender_processes.clear()
 
@@ -2012,7 +2004,7 @@ class ControlRunner:
         default_timeout_ms = settings.get("default_timeout_ms", 10000)
         send_timeout_ms = settings.get(
             "send_timeout_ms",
-            self.config.default_send_timeout * 1000,
+            self.config.default_send_timeout_ms,
         )
 
         steps = scenario["steps"]

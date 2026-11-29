@@ -2,8 +2,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
-from com_test_controller.controller import load_config
+from com_test_controller.controller import ControlRunner, load_config
 from com_test_controller.serial.receiver import load_config as load_receiver_config
 from com_test_controller.serial.sender import load_config as load_sender_config
 
@@ -13,14 +14,80 @@ class TimeoutUnitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sender設定ファイルのパス"):
             load_sender_config()
 
-    def test_controller_config_converts_milliseconds_to_runtime_seconds(self):
+    def test_controller_config_retains_millisecond_units(self):
         project_root = Path(__file__).resolve().parents[1]
         config = load_config(project_root / "configs/basic-serial.json", explicit=True)
 
-        self.assertEqual(config.startup_timeout, 10)
-        self.assertEqual(config.shutdown_timeout, 5)
-        self.assertEqual(config.connect_timeout, 3)
-        self.assertEqual(config.default_send_timeout, 30)
+        self.assertEqual(config.startup_timeout_ms, 10000)
+        self.assertEqual(config.shutdown_timeout_ms, 5000)
+        self.assertEqual(config.connect_timeout_ms, 3000)
+        self.assertEqual(config.default_send_timeout_ms, 30000)
+
+    def test_control_runner_converts_connect_timeout_at_socket_boundary(self):
+        project_root = Path(__file__).resolve().parents[1]
+        config = load_config(project_root / "configs/basic-serial.json", explicit=True)
+        runner = ControlRunner(config=config)
+
+        self.assertEqual(
+            {client.connect_timeout for client in runner.sender_clients.values()},
+            {3.0},
+        )
+
+    def test_wait_sender_ready_uses_milliseconds_as_seconds(self):
+        project_root = Path(__file__).resolve().parents[1]
+        config = load_config(project_root / "configs/basic-serial.json", explicit=True)
+        client = Mock()
+        client.request.return_value = "OK: ready"
+        runner = ControlRunner(
+            config=config,
+            sender_clients={"target1_sender": client},
+        )
+
+        with patch(
+            "com_test_controller.controller.time.monotonic",
+            side_effect=[0, 10.1],
+        ):
+            with self.assertRaises(TimeoutError):
+                runner.wait_sender_ready("target1_sender")
+
+        client.connect.assert_not_called()
+
+    def test_send_command_converts_default_milliseconds_to_seconds(self):
+        project_root = Path(__file__).resolve().parents[1]
+        config = load_config(project_root / "configs/basic-serial.json", explicit=True)
+        client = Mock()
+        client.request.return_value = "OK: 5 bytes sent"
+        runner = ControlRunner(
+            config=config,
+            sender_clients={"target1_sender": client},
+        )
+
+        runner.send_command("hello", sender_name="target1_sender")
+
+        client.request.assert_called_once_with("send hello", 30.0)
+
+    def test_stop_children_converts_shutdown_milliseconds_to_seconds(self):
+        project_root = Path(__file__).resolve().parents[1]
+        config = load_config(project_root / "configs/basic-serial.json", explicit=True)
+        receiver_process = Mock()
+        sender_process = Mock()
+        runner = ControlRunner(config=config, sender_clients={})
+        runner.receiver_processes = {"receiver": receiver_process}
+        runner.sender_processes = {"sender": sender_process}
+
+        with patch("com_test_controller.controller.stop_process") as stop_process:
+            runner.stop_children()
+
+        stop_process.assert_any_call(
+            receiver_process,
+            "receiver.py[receiver]",
+            5.0,
+        )
+        stop_process.assert_any_call(
+            sender_process,
+            "sender.py[sender]",
+            5.0,
+        )
 
     def test_sender_config_converts_millisecond_fields_to_seconds(self):
         raw_config = {

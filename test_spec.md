@@ -41,7 +41,7 @@ uv run python -m compileall -q src tests
 | `tests/test_fdx_controller.py` | 1 | ControllerシナリオからFDX送信・DataRequest・応答照合までをローカルUDPモックで統合検証。送受信ログも確認 |
 | `tests/test_profiles.py` | 5 | プロファイルとシナリオのパス解決、既存の明示パス指定、プロファイル外パスの拒否、`basic-serial`設定・シナリオ検証、`send_file.file`のシナリオ基準解決 |
 | `tests/test_serial_line_endings.py` | 7 | Serial senderの送信改行、ファイル送信改行、receiverの分割、設定値の検証と既定値 |
-| `tests/test_timeout_units.py` | 4 | config JSONのミリ秒指定が実行時の秒単位タイムアウトへ正しく変換されること、sender単体設定パスの必須化 |
+| `tests/test_timeout_units.py` | 8 | `ControlConfig`がcontrollerタイムアウトをミリ秒単位で保持し、ソケット・送信・起動待ち・子プロセス終了の各境界で秒へ変換すること、sender / receiver設定のミリ秒変換、sender単体設定パスの必須化 |
 | `tests/test_wait_for_all.py` | 4 | 複数Serial receiverの条件を1つの共通期限で待ち、待機前にキューへ到着済みのデータを照合すること、未一致時のタイムアウト、receiver重複拒否と後続stepの検証 |
 
 ## 4. テストの分離と副作用

@@ -12,7 +12,7 @@ from com_test_controller.controller import (
 def make_config():
     return SimpleNamespace(
         base_dir=Path("."),
-        default_send_timeout=30,
+        default_send_timeout_ms=30000,
         senders={},
         receivers={
             "receiver_a": {"transport": "serial"},

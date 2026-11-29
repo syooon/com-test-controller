@@ -3,6 +3,9 @@ import logging
 from pathlib import Path
 
 
+LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
 def require_str(value, name, *, allow_empty=True, allow_newline=True):
     if not isinstance(value, str):
         raise ValueError(f"{name}は文字列にしてください")
@@ -99,20 +102,20 @@ def clear_logger_handlers(logger):
 
 def make_console_handler(stream, fmt="[%(asctime)s.%(msecs)03d] %(levelname)s %(message)s"):
     handler = logging.StreamHandler(stream)
-    handler.setFormatter(logging.Formatter(fmt))
+    handler.setFormatter(logging.Formatter(fmt, datefmt=LOG_DATE_FORMAT))
     return handler
 
 
 def make_file_handler(path, fmt="[%(asctime)s.%(msecs)03d] %(message)s"):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     handler = logging.FileHandler(Path(path), encoding="utf-8")
-    handler.setFormatter(logging.Formatter(fmt))
+    handler.setFormatter(logging.Formatter(fmt, datefmt=LOG_DATE_FORMAT))
     return handler
 
 
 class _JsonLogFormatter(logging.Formatter):
     def format(self, record):
-        timestamp = self.formatTime(record, "%Y-%m-%d %H:%M:%S")
+        timestamp = self.formatTime(record, LOG_DATE_FORMAT)
         milliseconds = f"{record.msecs:03.0f}"
         item = {
             "timestamp": f"{timestamp}.{milliseconds}",

@@ -38,7 +38,7 @@ uv run python -m compileall -q src tests
 | :--- | ---: | :--- |
 | `tests/test_common.py` | 1 | console / fileログの日時が`秒.ミリ秒`形式で一度だけ出力されること |
 | `tests/test_fdx.py` | 6 | FDX DataExchange生成・解析、DataRequestと計測制御コマンド生成、不正署名の拒否、UDP応答データの取得、UDPペイロード上限の検証 |
-| `tests/test_fdx_controller.py` | 2 | ControllerシナリオからFDX計測制御・送信・DataRequest・応答照合までをローカルUDPモックで統合検証。テンプレートの未置換値が事前検証で拒否されることも確認 |
+| `tests/test_fdx_controller.py` | 1 | ControllerシナリオからFDX計測制御・送信・DataRequest・応答照合までをローカルUDPモックで統合検証 |
 | `tests/test_profiles.py` | 5 | プロファイルとシナリオのパス解決、既存の明示パス指定、プロファイル外パスの拒否、`basic-serial`設定・シナリオ検証、`send_file.file`のシナリオ基準解決 |
 | `tests/test_serial_line_endings.py` | 7 | Serial senderの送信改行、ファイル送信改行、receiverの分割、設定値の検証と既定値 |
 | `tests/test_timeout_units.py` | 8 | `ControlConfig`がcontrollerタイムアウトをミリ秒単位で保持し、ソケット・送信・起動待ち・子プロセス終了の各境界で秒へ変換すること、sender / receiver設定のミリ秒変換、sender単体設定パスの必須化 |
@@ -46,7 +46,7 @@ uv run python -m compileall -q src tests
 
 ## 4. テストの分離と副作用
 
-- FDX統合テストは`127.0.0.1`の一時UDPポートを使い、CANoeや実ネットワークを必要としません。`configs/fdx-template.json`と`scenarios/fdx-system-variables-template.json`は未置換のままでは実行できないこともテストします。
+- FDX統合テストは`127.0.0.1`の一時UDPポートを使い、CANoeや実ネットワークを必要としません。
 - `wait_for_all`テストはreceiver別キューにテストデータを直接投入して待機処理を確認します。実際のSerial receiverプロセスやシリアルポートを起動するものではありません。
 - 設定ファイル、シナリオ、ログ出力の一時データは`TemporaryDirectory`内に作成し、テスト後に削除します。
 - プロファイル検証テストは、`configs/basic-serial.json`と`scenarios/basic-communication.json`を読み込みます。そのため、リポジトリルートで実行し、これらのファイルを維持してください。

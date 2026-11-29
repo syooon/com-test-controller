@@ -75,13 +75,11 @@ JSON形式の設定ファイルは`configs/`、シナリオファイルは`scena
 ```text
 configs/
 ├── config.json
-├── basic-serial.json
-└── fdx-template.json
+└── basic-serial.json
 scenarios/
 ├── scenario.json
 ├── basic-communication.json
-├── wait-for-all.json
-└── fdx-system-variables-template.json
+└── wait-for-all.json
 send_files/
 └── send_commands.txt
 ```
@@ -178,18 +176,6 @@ FDX receiverでは`fdx_host`と`fdx_port`が必須です。Serial専用キーと
 | `clear_rx` | なし | `receiver` | 指定receiverまたは全receiverの受信キューを消去する |
 
 `send_text` / `send_file`はSerial sender専用、`send_fdx`と計測開始・停止はFDX sender専用です。同様に`wait_for`はSerial receiver専用、`wait_for_fdx`はFDX receiver専用です。対象が複数ある場合は`sender`または`receiver`の指定が必要です。
-
-#### FDX計測・データ例
-
-`configs/fdx-template.json`はCANoe endpointを`127.0.0.1:2809`に設定したFDX用設定例です。`scenarios/fdx-system-variables-template.json`は計測開始・停止に加え、FDX Protocol Manual 第4.4節のByteArray例を送信して応答を確認します。group IDは`7`、payloadは`050000001122334455000000`です。先頭4 bytesが要素数5（uint32 little-endian）、続く8 bytesが配列領域（`11 22 33 44 55 00 00 00`）です。
-
-このアプリケーションはFDX Description XMLを読み込まず、システム変数名とFDX group/payloadの対応も自動生成しません。第4.4節の値をCANoe上で実行するには、FDX Description側でもgroup 7を同じByteArray形式で定義してください。この例は生のFDXデータ交換を示すものであり、特定のシステム変数名への割当てを保証しません。`send_fdx`がデータを送り、`wait_for_fdx`がDataRequestによる同じgroup/payloadの応答を確認します。
-
-次のコマンドで実行します。
-
-```bash
-uv run com-test-controller --config configs/fdx-template.json --scenario scenarios/fdx-system-variables-template.json
-```
 
 #### 共通設定と値
 

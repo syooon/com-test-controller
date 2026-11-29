@@ -184,27 +184,5 @@ class FdxControllerTests(unittest.TestCase):
             ],
         )
 
-    def test_fdx_template_uses_chapter_four_bytearray_example(self):
-        repository_root = Path(__file__).resolve().parents[1]
-        config = load_config(
-            repository_root / "configs" / "fdx-template.json",
-            explicit=True,
-        )
-        scenario = json.loads(
-            (repository_root / "scenarios" / "fdx-system-variables-template.json")
-            .read_text(encoding="utf-8")
-        )
-
-        validate_scenario(scenario, config)
-        send_step = next(step for step in scenario["steps"] if step["type"] == "send_fdx")
-        wait_step = next(
-            step for step in scenario["steps"] if step["type"] == "wait_for_fdx"
-        )
-        self.assertEqual(send_step["group_id"], 7)
-        self.assertEqual(send_step["data_hex"], "050000001122334455000000")
-        self.assertEqual(wait_step["group_id"], 7)
-        self.assertEqual(wait_step["data_hex"], send_step["data_hex"])
-
-
 if __name__ == "__main__":
     unittest.main()

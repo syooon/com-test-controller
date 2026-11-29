@@ -67,8 +67,12 @@ class FdxControllerTests(unittest.TestCase):
 
         with (
             patch.object(FdxDescription, "encode_group") as encode_group,
-            patch("com_test_controller.controller.build_fdx_command") as build_command,
-            patch("com_test_controller.controller.build_datagram") as build_datagram,
+            patch(
+                "com_test_controller.scenario_validation.build_fdx_command"
+            ) as build_command,
+            patch(
+                "com_test_controller.scenario_validation.build_datagram"
+            ) as build_datagram,
         ):
             validate_scenario(
                 scenario,

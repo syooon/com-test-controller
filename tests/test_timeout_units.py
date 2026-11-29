@@ -51,7 +51,9 @@ class TimeoutUnitTests(unittest.TestCase):
     def test_sender_client_converts_connect_timeout_at_socket_boundary(self):
         client = SenderClient("127.0.0.1", 5000, connect_timeout_ms=3000)
 
-        with patch("com_test_controller.controller.socket.create_connection") as connect:
+        with patch(
+            "com_test_controller.sender_client.socket.create_connection"
+        ) as connect:
             client.connect()
             client.connect(timeout_ms=500)
 
@@ -72,7 +74,7 @@ class TimeoutUnitTests(unittest.TestCase):
         with (
             patch.object(client, "_is_alive_locked", return_value=True),
             patch(
-                "com_test_controller.controller._monotonic_ms",
+                "com_test_controller.sender_client.monotonic_ms",
                 side_effect=[0, 250],
             ),
         ):

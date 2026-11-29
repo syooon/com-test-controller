@@ -341,3 +341,13 @@ def _load_cached(path):
 
 def load_fdx_description(path):
     return _load_cached(str(Path(path).resolve()))
+
+
+def load_endpoint_description(
+    endpoint_config: Mapping[str, object],
+    location: str,
+) -> FdxDescription:
+    path = endpoint_config.get("fdx_description")
+    if path is None:
+        raise ValueError(f"{location}にはfdx_descriptionの設定が必要です")
+    return load_fdx_description(path)

@@ -2,9 +2,9 @@
 
 ## 1. 概要
 
-本システムは、JSONシナリオに従って通信機器との送受信を実行するPythonアプリケーションです。通信方式は、シリアルポートとVector CANoe FDX（UDP）に対応します。シナリオを実行する`controller.py`が設定とシナリオを読み込み、事前検証、通信、ログ出力、子プロセスの終了処理を管理します。
+本システムは、JSONシナリオに従って通信機器との送受信を実行するPythonアプリケーションです。通信方式は、シリアルポートとVector CANoe FDX（UDP/TCP、IPv4/IPv6）に対応します。シナリオを実行する`controller.py`が設定とシナリオを読み込み、事前検証、通信、ログ出力、子プロセスの終了処理を管理します。
 
-Serial通信では、senderとreceiverを必要な台数だけ子プロセスとして起動します。FDX通信は子プロセスを起動せず、controllerからCANoeへ直接UDP通信します。1つのシナリオ内で複数のsender/receiverを使い、通信方式を組み合わせることができます。
+Serial通信では、senderとreceiverを必要な台数だけ子プロセスとして起動します。FDX通信は子プロセスを起動せず、controllerからCANoeへ直接通信します。FDX Description XMLを設定すると、DataGroupの項目名を指定したpayload生成・応答照合ができます。1つのシナリオ内で複数のsender/receiverを使い、通信方式を組み合わせることができます。
 
 ## 2. 全体アーキテクチャ
 
@@ -23,7 +23,7 @@ flowchart LR
     Serial["シリアルポート"]
     DUT["通信対象機器"]
     FDX["FdxClient<br/>controller内"]
-    CANoe["Vector CANoe<br/>FDX UDP endpoint"]
+    CANoe["Vector CANoe<br/>FDX UDP/TCP endpoint"]
     Logs["実行単位のログフォルダ"]
 
     Operator --> CLI
@@ -55,11 +55,12 @@ flowchart LR
 
 | コンポーネント | 役割 |
 | :--- | :--- |
-| `controller.py` | CLI、設定・シナリオの読み込みと検証、ステップ実行、Serial子プロセス管理、FDX UDPクライアント管理、実行ログ管理 |
+| `controller.py` | CLI、設定・シナリオの読み込みと検証、ステップ実行、Serial子プロセス管理、FDXクライアント管理、実行ログ管理 |
 | `serial/sender.py` | TCPコマンドを受け取り、シリアルポートへテキストまたはファイル内容を送信 |
 | `serial/receiver.py` | シリアル受信、設定された改行コード単位の分割、受信ログ記録、controllerへのTCP通知 |
 | `serial/line_endings.py` | CR / LF / CRLFのバイト表現、受信データの区切り処理 |
-| `fdx.py` | FDX UDPパケットの生成・解析とCANoe向けUDPクライアント |
+| `fdx.py` | FDX UDP/TCPパケットの生成・解析とCANoe向けIPv4/IPv6クライアント |
+| `fdx_description.py` | FDX Description XMLのDataGroup解析、名前付きfieldのpayload生成・解析 |
 | `validation.py` | 設定値・シナリオ値の型と範囲の検証 |
 | `config_utils.py` | JSON設定の読み込み・マージ、相対パス解決 |
 | `logging_utils.py` | ログハンドラーとログフォーマッターの生成 |
@@ -132,9 +133,11 @@ uv run com-test-controller --config configs/config.json --scenario scenarios/sce
 | `tcp_host`, `tcp_port` | Serial | controllerから接続するsender TCP待受先 |
 | `tcp_backlog`, `tcp_accept_timeout_ms` | Serial | TCP接続待ち行列とacceptタイムアウト（ミリ秒） |
 | `chunk_size` | Serial | シリアル送信チャンクサイズ |
-| `fdx_host`, `fdx_port` | FDX | CANoeのIPv4アドレスとFDXポート |
+| `fdx_host`, `fdx_port` | FDX | CANoeのIPアドレスとFDXポート。IPv4 / IPv6 addressを指定可能 |
 | `fdx_transport` | FDX | FDX通信方式。`udp`（既定）または`tcp` |
 | `fdx_byte_order` | FDX | FDX数値フィールドのbyte order。`little`（既定）または`big` |
+| `fdx_address_family` | FDX | IP family。`auto`（既定）、`ipv4`、`ipv6`。IPv6 literalは`auto`でもIPv6を選択 |
+| `fdx_description` | FDX | 任意。DataGroupの項目定義XML。相対パスは設定ファイルのディレクトリ基準 |
 | `log_dir`, `log_file` | 全sender | senderログ設定。実行時は実行ログフォルダに集約 |
 
 Serial senderの`tcp_host`と`tcp_port`は省略可能で、`control.sender_host`と`control.sender_port`を使用します。FDX senderでは`fdx_host`と`fdx_port`が必須です。
@@ -149,9 +152,11 @@ Serial senderの`tcp_host`と`tcp_port`は省略可能で、`control.sender_host
 | `line_ending` | Serial | 受信データの区切りコード。`CR`、`LF`、`CRLF`。既定値は`LF` |
 | `control_host`, `control_port` | Serial | controller側のTCP通知先 |
 | `notify_timeout_ms` | Serial | 通知接続タイムアウト（ミリ秒） |
-| `fdx_host`, `fdx_port` | FDX | CANoeのIPv4アドレスとFDXポート |
+| `fdx_host`, `fdx_port` | FDX | CANoeのIPアドレスとFDXポート。IPv4 / IPv6 addressを指定可能 |
 | `fdx_transport` | FDX | FDX通信方式。`udp`（既定）または`tcp` |
 | `fdx_byte_order` | FDX | FDX数値フィールドのbyte order。`little`（既定）または`big` |
+| `fdx_address_family` | FDX | IP family。`auto`（既定）、`ipv4`、`ipv6` |
+| `fdx_description` | FDX | 任意。DataGroupの項目定義XML。相対パスは設定ファイルのディレクトリ基準 |
 
 FDX receiverでは`fdx_host`と`fdx_port`が必須です。Serial専用キーとFDX専用キーは、それぞれ該当する通信方式でのみ必須になります。
 
@@ -172,18 +177,20 @@ FDX receiverでは`fdx_host`と`fdx_port`が必須です。Serial専用キーと
 | `send_file` | `file` | `sender`, `encoding`, `timeout_ms` | テキストファイルを指定Serial senderへ送る |
 | `start_measurement` | なし | `sender` | CANoeのFDX計測開始コマンドを送る |
 | `stop_measurement` | なし | `sender` | CANoeのFDX計測停止コマンドを送る |
-| `send_fdx` | `group_id`, `data_hex` | `sender` | FDX DataExchangeを送信する |
+| `send_fdx` | `group_id`, `data_hex` | `sender` | 生payloadのFDX DataExchangeを送信する |
+| `send_fdx_fields` | `group_id`, `values` | `sender` | FDX Descriptionの項目名・型・offsetに従いDataExchangeを生成する |
 | `send_fdx_commands` | `commands` | `sender` | 複数のFDXコマンドを1つのデータグラムで送る |
 | `call_fdx_function` | `function_id`, `request_id` | `sender`, `data_hex`, `expected_data_hex`, `one_way`, `timeout_ms` | FDX function callを送り、request IDに対応する応答またはエラーを待つ |
 | `wait` | `milliseconds` | なし | 中断可能な待機 |
 | `wait_for` | `text` | `receiver`, `match`, `timeout_ms`, `on_timeout` | Serial受信キューのテキストを照合する |
 | `wait_for_all` | `checks`（receiverとtextを含む2件以上） | `timeout_ms`, `on_timeout` | 複数Serial receiverの条件を共通タイムアウトで同時に照合する |
 | `wait_for_fdx` | `group_id`, `data_hex` | `receiver`, `timeout_ms`, `on_timeout` | FDX DataRequestを送り、応答データを照合する |
+| `wait_for_fdx_fields` | `group_id`, `expected` | `receiver`, `timeout_ms`, `on_timeout` | DataRequestを繰り返し、FDX Descriptionでdecodeした指定fieldを照合する |
 | `wait_for_fdx_stream` | `group_id`, `data_hex` | `sender`, `timeout_ms`, `on_timeout` | DataRequestを送らず、FreeRunningの非同期データを待つ |
 | `request_fdx_status` | なし | `sender`, `timeout_ms` | StatusRequestを送り、計測状態とCANoe時刻を取得する |
 | `clear_rx` | なし | `receiver` | 指定receiverまたは全receiverの受信キューを消去する |
 
-`send_text` / `send_file`はSerial sender専用、`send_fdx`、`send_fdx_commands`、`call_fdx_function`と計測開始・停止はFDX sender専用です。同様に`wait_for`はSerial receiver専用、`wait_for_fdx`はFDX receiver専用、`wait_for_fdx_stream`と`request_fdx_status`はFDX sender専用です。対象が複数ある場合は`sender`または`receiver`の指定が必要です。
+`send_text` / `send_file`はSerial sender専用、`send_fdx`、`send_fdx_fields`、`send_fdx_commands`、`call_fdx_function`と計測開始・停止はFDX sender専用です。同様に`wait_for`はSerial receiver専用、`wait_for_fdx` / `wait_for_fdx_fields`はFDX receiver専用、`wait_for_fdx_stream`と`request_fdx_status`はFDX sender専用です。名前付きfieldの各ステップには、対象endpointの`fdx_description`設定が必要です。対象が複数ある場合は`sender`または`receiver`の指定が必要です。
 
 #### 共通設定と値
 
@@ -197,13 +204,34 @@ FDX receiverでは`fdx_host`と`fdx_port`が必須です。Serial専用キーと
 - `wait_for_all.checks`: receiverごとの`{"receiver": "...", "text": "...", "match": "exact"}`条件の配列。各receiver名は一意で、すべての条件が一致すると成功します。`timeout_ms`は全receiverで共有する期限です。
 - `wait_for_all.timeout_ms`: 0以上の数値。`0`の場合も各receiverの受信キュー内データを確認。
 - `wait_for_fdx.timeout_ms`: 正の数値。省略時は`settings.default_timeout_ms`。
+- `send_fdx_fields.values`: 対象DataGroupに定義された全fieldを指定します。未知・未指定field、型と値域の不一致は実行前にエラーになります。整数・浮動小数点型と`bytearray`を扱えます。`bytearray`値は16進文字列です。
+- `wait_for_fdx_fields.expected`: 対象DataGroupのfieldの一部または全部を指定できます。応答payloadをfield単位でdecodeし、指定値がすべて一致するまでDataRequestを再送します。
+- `fdx_description`のbytearray itemは、FDX Description上のitem size/offsetに加え、FDX byte orderの4-byte配列長とデータ、必要なpaddingを自動で処理します。
 - `wait_for_fdx_stream.timeout_ms` / `request_fdx_status.timeout_ms` / `call_fdx_function.timeout_ms`: 正の数値。省略時は`settings.default_timeout_ms`。
 - `send_fdx_commands.commands`: command object配列。`data_exchange`（`group_id`, `data_hex`）、`data_request`（`group_id`）、`key`（`key_code`）、`free_running_request`（`group_id`, `flags`, `cycle_time_ns`, `first_duration_ns`）、`free_running_cancel`（`group_id`）、`status_request`、`increment_time`（`timestep_ns`）、`start_measurement`、`stop_measurement`を指定できます。コマンドは1つのFDXデータグラムにまとめられます。
 - `call_fdx_function.data_hex`: FDX Descriptionが定めるserialized input parameter bytes。省略時は空データです。`request_id`は応答と要求を対応付ける16-bit値です。`expected_data_hex`を指定すると返却payloadを照合し、`one_way: true`では応答を待ちません。
 - `wait_for_fdx_stream`: FreeRunningRequestの送信後、同じsender endpointに届くデータを待ちます。DataRequestは送信しません。
 - `request_fdx_status`: `Status`応答の計測状態（`not_running`、`pre_start`、`running`、`stop`）と時刻をログに記録します。
 - `on_timeout`: `stop`または`continue`。既定値は`stop`。
-- `send_fdx` / `wait_for_fdx`の`group_id`は0–65535、`data_hex`は16進数で表す生バイト列です。FDX Descriptionの各システム変数の型、offset、byte orderに合わせてpayloadを構成してください。
+- `send_fdx` / `wait_for_fdx`の`group_id`は0–65535、`data_hex`は16進数で表す生バイト列です。FDX Descriptionを使う場合は`send_fdx_fields` / `wait_for_fdx_fields`を使い、field IDを指定できます。
+
+Vector EasyFDXサンプルのgroup 2でシステム変数を更新し、group 1で信号応答を確認する例です。サンプルのgroup 3 frame accessも含む実行可能シナリオは`scenarios/fdx-easy.json`、対応設定は`configs/fdx-easy.json`です。
+
+```json
+{
+  "type": "send_fdx_fields",
+  "sender": "canoe",
+  "group_id": 2,
+  "values": {
+    "VarEngineSpeedEntry": 1200,
+    "VarEngineStateSwitch": 1,
+    "SigFlashLight": 0,
+    "SigHeadLight": 0
+  }
+}
+```
+
+シナリオ内ではgroup 1の`SigEngineSpeed`と`SigOnOff`を照合し、group 3の`EngineStateFrame` / `LightStateFrame`もbytearrayで送信します。サンプルプロジェクトの定義に従い、group 2への書込みでCANoe system variableを更新し、group 1から応答されたsignals / sysvarsを読み取ります。
 
 複数のSerial receiverをまとめて待つ場合は、次のように指定します。receiverごとの受信データは個別のキューに保持され、すべての条件を同じタイムアウト期限で照合します。
 
@@ -257,7 +285,7 @@ FDXデータグラムに複数コマンドを含め、FreeRunningの受信デー
 ]
 ```
 
-実際のFDX payloadサイズと構造はCANoe側FDX Descriptionに合わせます。FDX Description XMLの自動読込やシステム変数名からのpayload生成は行いません。
+FDX Description XMLは設定された場合に読み込み、対応する標準数値型とbytearrayのDataGroup fieldを変換します。XML内の`signal` / `sysvar` / `frame`の参照名自体を実行時にCANoeへ問い合わせたり、XMLにない型を推測したりはしません。
 
 ## 5. 通信プロトコル
 
@@ -285,11 +313,17 @@ receiverは設定された`line_ending`（`CR`、`LF`、`CRLF`）でシリアル
 
 ### 5.3 ControllerとCANoe間のFDX
 
-FDXはCANoeの[FDX Protocol Manual](https://help.vector.com/CANoe/19.3/ja/Help/CANoe.htm)に従い、UDPまたはTCPで通信します。既定のプロトコルはFDX 2.1で、`fdx_transport`で通信方式、`fdx_byte_order`で数値フィールドのbyte orderを指定します。データグラムは16-byte headerと1つ以上のcommandsから構成されます。ヘッダーのprotocol flag bit 0はbyte orderを示し、UDP時はsequence number、TCP時はdatagram lengthを格納します。
+FDXはCANoeの[FDX Protocol Manual](https://help.vector.com/CANoe/19.3/ja/Help/CANoe.htm)に従い、UDPまたはTCP、IPv4またはIPv6で通信します。既定のプロトコルはFDX 2.1で、`fdx_transport`でUDP/TCP、`fdx_address_family`でIP family、`fdx_byte_order`で数値フィールドのbyte orderを指定します。データグラムは16-byte headerと1つ以上のcommandsから構成されます。ヘッダーのprotocol flag bit 0はbyte orderを示し、UDP時はsequence number、TCP時はdatagram lengthを格納します。
 
 `send_fdx`はDataExchange（`0x0005`）を送信し、`wait_for_fdx`はDataRequest（`0x0006`）を送って指定group IDのDataExchange応答を照合します。`send_fdx_commands`はDataExchangeとDataRequestなど複数のコマンドを1データグラムに含められます。`call_fdx_function`はFunctionCall（`0x000C`）のrequest IDに対応する応答を待ち、FunctionCallError、DataError、SequenceNumberErrorはエラーコードや期待番号とともに報告します。Key（`0x0003`）、FreeRunningRequest / Cancel（`0x0008` / `0x0009`）、StatusRequest / Status（`0x000A` / `0x0004`）、IncrementTime（`0x0011`）も扱います。FreeRunningデータは`wait_for_fdx_stream`で要求コマンドなしに受信します。
 
-UDP/IPv4の最大データグラム長は65,507 bytes、TCPの最大FDX datagram長は65,535 bytesです。このためDataExchangeデータの最大サイズはそれぞれ65,483 bytes、65,511 bytesで、設定されたFDX transportに応じて実行前に検証します。
+UDP/IPv4とUDP/IPv6の最大payload長はそれぞれ65,507 bytes、65,527 bytes、TCPの最大FDX datagram長は65,535 bytesです。このためDataExchangeデータの最大サイズはUDP/IPv4で65,483 bytes、UDP/IPv6で65,503 bytes、TCPで65,511 bytesです。設定されたtransportとIP familyに応じて実行前に検証します。
+
+Vector EasyFDXプロジェクトの`venvironment.yaml`はUDP/IPv6、port 2801、`FDXDescription_Easy.xml`を指定しています。対応するサンプル設定は`::1:2801`と同XMLを使うため、CANoeで`FDX/EasyFDX.cfg`を開いてFDXを有効にした環境で、次のように実行します。
+
+```bash
+uv run com-test-controller --config configs/fdx-easy.json --scenario scenarios/fdx-easy.json
+```
 
 ## 6. 起動・終了フロー
 

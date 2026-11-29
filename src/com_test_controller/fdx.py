@@ -1,3 +1,4 @@
+import ipaddress
 import socket
 import struct
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ MAX_UINT32_VALUE = 0xFFFFFFFF
 MAX_UINT64_VALUE = 0xFFFFFFFFFFFFFFFF
 MAX_FDX_SEQUENCE_NUMBER = 0x7FFF
 MAX_UDP_PAYLOAD_SIZE = 65507
+MAX_UDP_IPV6_PAYLOAD_SIZE = 65527
 MAX_TCP_DATAGRAM_SIZE = 65535
 MAX_UDP_RECEIVE_BUFFER_SIZE = 65535
 FDX_PROTOCOL_FLAGS = 0
@@ -111,6 +113,26 @@ def _validate_transport(transport):
     if transport not in {"udp", "tcp"}:
         raise ValueError("FDX transport must be 'udp' or 'tcp'")
     return transport
+
+
+def _validate_address_family(address_family, *, allow_auto=False):
+    allowed = {"ipv4", "ipv6"}
+    if allow_auto:
+        allowed.add("auto")
+    if address_family not in allowed:
+        choices = ", ".join(sorted(allowed))
+        raise ValueError(f"FDX address_family must be one of: {choices}")
+    return address_family
+
+
+def resolve_fdx_address_family(host, address_family="auto"):
+    address_family = _validate_address_family(address_family, allow_auto=True)
+    if address_family != "auto":
+        return address_family
+    try:
+        return "ipv6" if ipaddress.ip_address(host).version == 6 else "ipv4"
+    except ValueError:
+        return "ipv4"
 
 
 def _validate_uint(value, field_name, maximum):
@@ -241,11 +263,17 @@ def build_fdx_command(command_type, *, byte_order="little", **fields):
     raise ValueError(f"Unsupported FDX command type: {command_type}")
 
 
-def max_fdx_data_size(transport="udp"):
+def max_fdx_data_size(transport="udp", address_family="ipv4"):
     transport = _validate_transport(transport)
-    datagram_limit = (
-        MAX_UDP_PAYLOAD_SIZE if transport == "udp" else MAX_TCP_DATAGRAM_SIZE
-    )
+    address_family = _validate_address_family(address_family)
+    if transport == "udp":
+        datagram_limit = (
+            MAX_UDP_IPV6_PAYLOAD_SIZE
+            if address_family == "ipv6"
+            else MAX_UDP_PAYLOAD_SIZE
+        )
+    else:
+        datagram_limit = MAX_TCP_DATAGRAM_SIZE
     return datagram_limit - _HEADER_SIZE - 8
 
 
@@ -255,9 +283,11 @@ def build_datagram(
     *,
     transport="udp",
     byte_order="little",
+    address_family="ipv4",
 ):
     transport = _validate_transport(transport)
     endian = _validate_byte_order(byte_order)
+    address_family = _validate_address_family(address_family)
     if not isinstance(commands, (list, tuple)) or not commands:
         raise ValueError("FDX datagram must contain at least one command")
     if len(commands) > MAX_UINT16_VALUE:
@@ -272,9 +302,14 @@ def build_datagram(
 
     command_bytes = b"".join(commands)
     datagram_size = _HEADER_SIZE + len(command_bytes)
-    limit = (
-        MAX_UDP_PAYLOAD_SIZE if transport == "udp" else MAX_TCP_DATAGRAM_SIZE
-    )
+    if transport == "udp":
+        limit = (
+            MAX_UDP_IPV6_PAYLOAD_SIZE
+            if address_family == "ipv6"
+            else MAX_UDP_PAYLOAD_SIZE
+        )
+    else:
+        limit = MAX_TCP_DATAGRAM_SIZE
     if datagram_size > limit:
         raise ValueError(
             f"FDX datagram exceeds the maximum {transport.upper()} datagram size "
@@ -310,6 +345,7 @@ def _build_single_command(
     *,
     transport="udp",
     byte_order="little",
+    address_family="ipv4",
     **fields,
 ):
     command = build_fdx_command(command_type, byte_order=byte_order, **fields)
@@ -318,6 +354,7 @@ def _build_single_command(
         sequence_number,
         transport=transport,
         byte_order=byte_order,
+        address_family=address_family,
     )
 
 
@@ -327,12 +364,14 @@ def build_data_request(
     *,
     transport="udp",
     byte_order="little",
+    address_family="ipv4",
 ):
     return _build_single_command(
         "data_request",
         sequence_number,
         transport=transport,
         byte_order=byte_order,
+        address_family=address_family,
         group_id=group_id,
     )
 
@@ -344,12 +383,14 @@ def build_data_exchange(
     *,
     transport="udp",
     byte_order="little",
+    address_family="ipv4",
 ):
     return _build_single_command(
         "data_exchange",
         sequence_number,
         transport=transport,
         byte_order=byte_order,
+        address_family=address_family,
         group_id=group_id,
         data=data,
     )
@@ -360,12 +401,14 @@ def build_start_measurement(
     *,
     transport="udp",
     byte_order="little",
+    address_family="ipv4",
 ):
     return _build_single_command(
         "start_measurement",
         sequence_number,
         transport=transport,
         byte_order=byte_order,
+        address_family=address_family,
     )
 
 
@@ -374,24 +417,27 @@ def build_stop_measurement(
     *,
     transport="udp",
     byte_order="little",
+    address_family="ipv4",
 ):
     return _build_single_command(
         "stop_measurement",
         sequence_number,
         transport=transport,
         byte_order=byte_order,
+        address_family=address_family,
     )
 
 
-def parse_datagram(packet, transport="udp"):
+def parse_datagram(packet, transport="udp", address_family="ipv4"):
     transport = _validate_transport(transport)
+    address_family = _validate_address_family(address_family)
     if len(packet) < _HEADER_SIZE:
         raise FdxProtocolError("FDX datagram is shorter than its header")
 
     signature = struct.unpack_from("<Q", packet)[0]
     flags = packet[14]
     endian = ">" if flags & FDX_PROTOCOL_FLAG_BIG_ENDIAN else "<"
-    major, minor, command_count, sequence_or_length, flags, reserved = (
+    major, _, command_count, sequence_or_length, flags, reserved = (
         struct.unpack_from(endian + "BBHHBB", packet, 8)
     )
     if signature != FDX_SIGNATURE:
@@ -412,7 +458,11 @@ def parse_datagram(packet, transport="udp"):
             raise FdxProtocolError("FDX TCP datagram length does not match")
         if len(packet) > MAX_TCP_DATAGRAM_SIZE:
             raise FdxProtocolError("FDX TCP datagram exceeds the maximum size")
-    elif len(packet) > MAX_UDP_PAYLOAD_SIZE:
+    elif len(packet) > (
+        MAX_UDP_IPV6_PAYLOAD_SIZE
+        if address_family == "ipv6"
+        else MAX_UDP_PAYLOAD_SIZE
+    ):
         raise FdxProtocolError("FDX UDP datagram exceeds the maximum size")
 
     exchanges = []
@@ -495,17 +545,53 @@ def parse_datagram(packet, transport="udp"):
 
 
 class FdxClient:
-    def __init__(self, host, port, transport="udp", byte_order="little"):
+    def __init__(
+        self,
+        host,
+        port,
+        transport="udp",
+        byte_order="little",
+        address_family="auto",
+    ):
         self._transport = _validate_transport(transport)
         _validate_byte_order(byte_order)
+        address_family = _validate_address_family(address_family, allow_auto=True)
         self._byte_order = byte_order
         socket_type = socket.SOCK_STREAM if transport == "tcp" else socket.SOCK_DGRAM
-        self._socket = socket.socket(socket.AF_INET, socket_type)
-        try:
-            self._socket.connect((host, port))
-        except Exception:
-            self._socket.close()
-            raise
+        family = (
+            socket.AF_INET6
+            if address_family == "ipv6"
+            else socket.AF_INET
+            if address_family == "ipv4"
+            else socket.AF_UNSPEC
+        )
+        addresses = socket.getaddrinfo(
+            host,
+            port,
+            family=family,
+            type=socket_type,
+        )
+        if address_family == "auto":
+            addresses.sort(key=lambda result: result[0] != socket.AF_INET)
+        connection_error = None
+        for resolved_family, socket_kind, protocol, _, endpoint in addresses:
+            candidate = socket.socket(resolved_family, socket_kind, protocol)
+            try:
+                candidate.connect(endpoint)
+            except OSError as exc:
+                candidate.close()
+                connection_error = exc
+                continue
+            self._socket = candidate
+            break
+        else:
+            if connection_error is not None:
+                raise connection_error
+            raise OSError(f"Could not resolve FDX endpoint: {host}:{port}")
+
+        self._address_family = (
+            "ipv6" if self._socket.family == socket.AF_INET6 else "ipv4"
+        )
         self._sequence_number = 0
         self._tcp_buffer = bytearray()
 
@@ -523,6 +609,7 @@ class FdxClient:
             self._next_sequence_number(),
             transport=self._transport,
             byte_order=self._byte_order,
+            address_family=self._address_family,
         )
         return self._send_packet(packet)
 
@@ -586,7 +673,9 @@ class FdxClient:
         try:
             while True:
                 response = self._receive_datagram()
-                for item in parse_datagram(response, self._transport):
+                for item in parse_datagram(
+                    response, self._transport, self._address_family
+                ):
                     _raise_if_remote_error(item)
                     if isinstance(item, FdxDataExchange) and item.group_id == group_id:
                         return item.data
@@ -601,7 +690,9 @@ class FdxClient:
         try:
             while True:
                 response = self._receive_datagram()
-                for item in parse_datagram(response, self._transport):
+                for item in parse_datagram(
+                    response, self._transport, self._address_family
+                ):
                     _raise_if_remote_error(item)
                     if isinstance(item, FdxStatus):
                         return item
@@ -612,7 +703,9 @@ class FdxClient:
         self._socket.settimeout(timeout)
         try:
             response = self._receive_datagram()
-            exchanges = parse_datagram(response, self._transport)
+            exchanges = parse_datagram(
+                response, self._transport, self._address_family
+            )
             for item in exchanges:
                 _raise_if_remote_error(item)
             return [item for item in exchanges if isinstance(item, FdxDataExchange)]
@@ -640,7 +733,9 @@ class FdxClient:
         try:
             while True:
                 response = self._receive_datagram()
-                for item in parse_datagram(response, self._transport):
+                for item in parse_datagram(
+                    response, self._transport, self._address_family
+                ):
                     _raise_if_remote_error(item)
                     if (
                         isinstance(item, FdxFunctionCallResponse)

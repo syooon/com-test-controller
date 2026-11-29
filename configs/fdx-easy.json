@@ -1,0 +1,37 @@
+{
+  "control": {
+    "base_dir": "..",
+    "log_dir": "logs",
+    "log_file": "controller_log.json"
+  },
+  "senders": [
+    {
+      "name": "canoe",
+      "transport": "fdx",
+      "fdx_host": "::1",
+      "fdx_port": 2801,
+      "fdx_transport": "udp",
+      "fdx_address_family": "ipv6",
+      "fdx_byte_order": "little",
+      "fdx_description": "../FDX/FDXDescription_Easy.xml",
+      "base_dir": "..",
+      "log_dir": "logs",
+      "log_file": "canoe_sender.log"
+    }
+  ],
+  "receivers": [
+    {
+      "name": "canoe",
+      "transport": "fdx",
+      "fdx_host": "::1",
+      "fdx_port": 2801,
+      "fdx_transport": "udp",
+      "fdx_address_family": "ipv6",
+      "fdx_byte_order": "little",
+      "fdx_description": "../FDX/FDXDescription_Easy.xml",
+      "base_dir": "..",
+      "log_dir": "logs",
+      "log_file": "canoe_receiver.log"
+    }
+  ]
+}

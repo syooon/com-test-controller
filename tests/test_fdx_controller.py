@@ -22,6 +22,30 @@ from com_test_controller.fdx import (
 
 
 class FdxControllerTests(unittest.TestCase):
+    def test_vector_easy_sample_config_and_scenario_validate(self):
+        project_root = Path(__file__).resolve().parents[1]
+        config = load_config(
+            project_root / "configs" / "fdx-easy.json",
+            explicit=True,
+        )
+        scenario = json.loads(
+            (project_root / "scenarios" / "fdx-easy.json").read_text(
+                encoding="utf-8"
+            )
+        )
+
+        validate_scenario(
+            scenario,
+            config,
+            scenario_dir=project_root / "scenarios",
+        )
+
+        self.assertEqual(config.senders["canoe"]["fdx_address_family"], "ipv6")
+        self.assertEqual(
+            config.senders["canoe"]["fdx_description"],
+            str(project_root / "FDX" / "FDXDescription_Easy.xml"),
+        )
+
     def test_scenario_sends_and_requests_fdx_data(self):
         response_data = b"\x99\x88"
         received_commands = []
@@ -355,6 +379,117 @@ class FdxControllerTests(unittest.TestCase):
                 0x0002,
             ],
         )
+
+    def test_scenario_encodes_named_fields_and_checks_decoded_values(self):
+        server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        server.bind(("127.0.0.1", 0))
+        server.settimeout(2)
+        server_port = server.getsockname()[1]
+        server_error = []
+        expected_write = bytes.fromhex("b004010000000000")
+        read_data = struct.pack("<hBBBBBB", 1200, 1, 0, 0, 0, 0, 0)
+
+        def serve():
+            try:
+                write_packet, _ = server.recvfrom(65535)
+                self.assertEqual(struct.unpack_from("<H", write_packet, 10)[0], 1)
+                self.assertEqual(
+                    struct.unpack_from("<HHHH", write_packet, 16),
+                    (16, 5, 2, 8),
+                )
+                self.assertEqual(write_packet[24:], expected_write)
+
+                request_packet, peer = server.recvfrom(65535)
+                self.assertEqual(
+                    request_packet[16:],
+                    struct.pack("<HHH", 6, 6, 1),
+                )
+                server.sendto(
+                    build_data_exchange(1, read_data, sequence_number=2),
+                    peer,
+                )
+            except Exception as exc:
+                server_error.append(exc)
+            finally:
+                server.close()
+
+        server_thread = threading.Thread(target=serve)
+        server_thread.start()
+        description_path = (
+            Path(__file__).resolve().parents[1]
+            / "FDX"
+            / "FDXDescription_Easy.xml"
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            config_path = root / "config.json"
+            scenario_path = root / "scenario.json"
+            config = {
+                "control": {"base_dir": ".", "log_dir": "logs"},
+                "senders": [
+                    {
+                        "name": "canoe",
+                        "transport": "fdx",
+                        "fdx_host": "127.0.0.1",
+                        "fdx_port": server_port,
+                        "fdx_description": str(description_path),
+                        "base_dir": ".",
+                        "log_dir": "logs",
+                        "log_file": "canoe_tx.log",
+                    }
+                ],
+                "receivers": [
+                    {
+                        "name": "canoe",
+                        "transport": "fdx",
+                        "fdx_host": "127.0.0.1",
+                        "fdx_port": server_port,
+                        "fdx_description": str(description_path),
+                        "base_dir": ".",
+                        "log_dir": "logs",
+                        "log_file": "canoe_rx.log",
+                    }
+                ],
+            }
+            scenario = {
+                "settings": {"default_timeout_ms": 1000},
+                "steps": [
+                    {
+                        "type": "send_fdx_fields",
+                        "sender": "canoe",
+                        "group_id": 2,
+                        "values": {
+                            "VarEngineSpeedEntry": 1200,
+                            "VarEngineStateSwitch": 1,
+                            "SigFlashLight": 0,
+                            "SigHeadLight": 0,
+                        },
+                    },
+                    {
+                        "type": "wait_for_fdx_fields",
+                        "receiver": "canoe",
+                        "group_id": 1,
+                        "expected": {
+                            "SigEngineSpeed": 1200,
+                            "SigOnOff": 1,
+                        },
+                    },
+                ],
+            }
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+            scenario_path.write_text(json.dumps(scenario), encoding="utf-8")
+            runner = ControlRunner(load_config(config_path, explicit=True))
+            try:
+                self.assertEqual(runner.run(scenario_path), 0)
+            finally:
+                for handler in list(logging.getLogger("control").handlers):
+                    handler.close()
+                    logging.getLogger("control").removeHandler(handler)
+
+        server_thread.join(timeout=2)
+        self.assertFalse(server_thread.is_alive())
+        self.assertFalse(server_error)
 
 if __name__ == "__main__":
     unittest.main()

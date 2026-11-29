@@ -20,6 +20,7 @@ uv run python -m unittest discover -s tests -v
 
 ```bash
 uv run python -m unittest discover -s tests -p test_fdx.py -v
+uv run python -m unittest discover -s tests -p test_fdx_description.py -v
 uv run python -m unittest discover -s tests -p test_profiles.py -v
 uv run python -m unittest discover -s tests -p test_wait_for_all.py -v
 ```
@@ -37,8 +38,9 @@ uv run python -m compileall -q src tests
 | ファイル | テスト数 | 検証内容 |
 | :--- | ---: | :--- |
 | `tests/test_common.py` | 1 | console / fileログの日時が`秒.ミリ秒`形式で一度だけ出力されること |
-| `tests/test_fdx.py` | 14 | FDX 2.1ヘッダー、複数コマンド、byte order、UDP/TCP framing、DataExchange / DataRequest、FreeRunning・Status・FunctionCall command、応答解析とエラー処理、command/datagram長の検証 |
-| `tests/test_fdx_controller.py` | 1 | ControllerシナリオからFDX計測制御、複数コマンドdatagram、FreeRunning受信、StatusRequest、FunctionCall応答までをローカルUDPモックで統合検証。TCP用データ上限も検証 |
+| `tests/test_fdx.py` | 15 | FDX 2.1ヘッダー、複数コマンド、byte order、UDP/TCP framing、IPv4/IPv6 datagram上限とIPv6 loopback、DataExchange / DataRequest、FreeRunning・Status・FunctionCall command、応答解析とエラー処理 |
+| `tests/test_fdx_description.py` | 6 | Vector EasyFDXのFDX Description XMLを使ったgroup 2数値field、group 3 bytearrayのencode/decode、endianness、値域・サイズ・XML検証 |
+| `tests/test_fdx_controller.py` | 3 | Vector EasyFDX sample scenario/configの事前検証、およびControllerシナリオからFDX計測制御、複数コマンドdatagram、FreeRunning受信、StatusRequest、FunctionCall応答、名前付きfield送受信までをローカルUDPモックで統合検証。TCP用データ上限も検証 |
 | `tests/test_profiles.py` | 5 | プロファイルとシナリオのパス解決、既存の明示パス指定、プロファイル外パスの拒否、`basic-serial`設定・シナリオ検証、`send_file.file`のシナリオ基準解決 |
 | `tests/test_serial_line_endings.py` | 7 | Serial senderの送信改行、ファイル送信改行、receiverの分割、設定値の検証と既定値 |
 | `tests/test_timeout_units.py` | 8 | `ControlConfig`がcontrollerタイムアウトをミリ秒単位で保持し、ソケット・送信・起動待ち・子プロセス終了の各境界で秒へ変換すること、sender / receiver設定のミリ秒変換、sender単体設定パスの必須化 |
@@ -47,6 +49,7 @@ uv run python -m compileall -q src tests
 ## 4. テストの分離と副作用
 
 - FDX統合テストは`127.0.0.1`の一時UDPポートを使い、CANoeや実ネットワークを必要としません。
+- IPv6 loopbackテストは`::1`を使用し、環境でIPv6 loopbackが利用できない場合はskipします。Vector EasyFDXサンプルのscenario/config検証は`FDX/FDXDescription_Easy.xml`を読み込みます。
 - `wait_for_all`テストはreceiver別キューにテストデータを直接投入して待機処理を確認します。実際のSerial receiverプロセスやシリアルポートを起動するものではありません。
 - 設定ファイル、シナリオ、ログ出力の一時データは`TemporaryDirectory`内に作成し、テスト後に削除します。
 - プロファイル検証テストは、`configs/basic-serial.json`と`scenarios/basic-communication.json`を読み込みます。そのため、リポジトリルートで実行し、これらのファイルを維持してください。
@@ -84,6 +87,7 @@ uv run python -m compileall -q src tests
 
 - 実シリアルポートの電気的接続、対象機器との送受信タイミング・応答
 - 実CANoeのIPアドレス、UDPポート、FDX Descriptionとのgroup ID・payloadサイズの整合
+- Vector EasyFDX sample (`FDX/EasyFDX.cfg`) を使ったIPv6 UDPの実CANoe相互運用
 - 実CANoeでの計測開始・停止、FDX Descriptionに基づくシステム変数更新と読取応答
 
 実機確認では、対象機器・通信方式・プロファイル名を記録し、自動テストおよび仮想シリアルポートでの確認結果と区別してください。

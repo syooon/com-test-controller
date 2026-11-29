@@ -145,6 +145,53 @@ class FdxPacketTests(unittest.TestCase):
                 transport="tcp",
             )
 
+    def test_ipv6_udp_supports_larger_datagrams_and_loopback_requests(self):
+        self.assertEqual(max_fdx_data_size("udp", "ipv6"), 65503)
+        packet = build_data_exchange(
+            1,
+            b"\x00" * max_fdx_data_size("udp", "ipv6"),
+            sequence_number=1,
+            address_family="ipv6",
+        )
+        self.assertEqual(len(packet), 65527)
+        self.assertEqual(len(parse_datagram(packet, address_family="ipv6")[0].data), 65503)
+
+        server = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        try:
+            server.bind(("::1", 0))
+        except OSError as exc:
+            server.close()
+            self.skipTest(f"IPv6 loopback is unavailable: {exc}")
+        server.settimeout(1)
+
+        def respond_to_ipv6_request():
+            request, peer = server.recvfrom(65535)
+            self.assertEqual(struct.unpack_from("<H", request, 12)[0], 0)
+            server.sendto(
+                build_data_exchange(
+                    4,
+                    b"\x12\x34",
+                    sequence_number=1,
+                    address_family="ipv6",
+                ),
+                peer,
+            )
+
+        thread = threading.Thread(target=respond_to_ipv6_request)
+        thread.start()
+        client = FdxClient(
+            "::1",
+            server.getsockname()[1],
+            address_family="ipv6",
+        )
+        try:
+            self.assertEqual(client.request_data(4, 0.5), b"\x12\x34")
+        finally:
+            client.close()
+            server.close()
+            thread.join(timeout=1)
+        self.assertFalse(thread.is_alive())
+
     def test_data_exchange_respects_maximum_udp_payload_size(self):
         max_data_size = 65507 - 16 - 8
         packet = build_data_exchange(

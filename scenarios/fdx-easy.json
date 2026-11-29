@@ -1,0 +1,94 @@
+{
+  "name": "Vector EasyFDX named fields and frame access",
+  "settings": {
+    "stop_on_error": true,
+    "default_timeout_ms": 5000
+  },
+  "steps": [
+    {
+      "type": "comment",
+      "text": "FDX group 2でsysvarを更新し、group 1の信号応答を確認する"
+    },
+    {
+      "type": "start_measurement",
+      "sender": "canoe"
+    },
+    {
+      "type": "send_fdx_fields",
+      "sender": "canoe",
+      "group_id": 2,
+      "values": {
+        "VarEngineSpeedEntry": 1200,
+        "VarEngineStateSwitch": 1,
+        "SigFlashLight": 0,
+        "SigHeadLight": 0
+      }
+    },
+    {
+      "type": "wait_for_fdx_fields",
+      "receiver": "canoe",
+      "group_id": 1,
+      "expected": {
+        "SigEngineSpeed": 1200,
+        "SigOnOff": 1
+      },
+      "timeout_ms": 5000
+    },
+    {
+      "type": "comment",
+      "text": "FDX group 3でCAN frame byte arrayを送信し、信号反映を確認する"
+    },
+    {
+      "type": "send_fdx_fields",
+      "sender": "canoe",
+      "group_id": 3,
+      "values": {
+        "EngineStateFrame": "6109",
+        "LightStateFrame": "05"
+      }
+    },
+    {
+      "type": "wait_for_fdx_fields",
+      "receiver": "canoe",
+      "group_id": 1,
+      "expected": {
+        "SigEngineSpeed": 1200,
+        "SigOnOff": 1,
+        "SigFlashLight": 1,
+        "SigHeadLight": 1
+      },
+      "timeout_ms": 5000
+    },
+    {
+      "type": "send_fdx_fields",
+      "sender": "canoe",
+      "group_id": 2,
+      "values": {
+        "VarEngineSpeedEntry": 0,
+        "VarEngineStateSwitch": 0,
+        "SigFlashLight": 0,
+        "SigHeadLight": 0
+      }
+    },
+    {
+      "type": "wait_for_fdx_fields",
+      "receiver": "canoe",
+      "group_id": 1,
+      "expected": {
+        "SigEngineSpeed": 0,
+        "SigOnOff": 0,
+        "SigFlashLight": 0,
+        "SigHeadLight": 0
+      },
+      "timeout_ms": 5000
+    },
+    {
+      "type": "stop_measurement",
+      "sender": "canoe"
+    },
+    {
+      "type": "comment",
+      "text": "Vector EasyFDXサンプルの確認終了"
+    }
+  ]
+}

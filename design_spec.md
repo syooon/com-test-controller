@@ -2,9 +2,11 @@
 
 ## 1. 概要
 
-本システムは、JSONシナリオに従って通信機器との送受信を実行するPythonアプリケーションです。通信方式は、シリアルポートとVector CANoe FDX（UDP/TCP、IPv4/IPv6）に対応します。シナリオを実行する`controller.py`が設定とシナリオを読み込み、事前検証、通信、ログ出力、子プロセスの終了処理を管理します。
+本システムは、JSONシナリオに従って通信機器との送受信を実行するPythonアプリケーションです。通信方式は、シリアルポートとVector CANoe FDX（UDP/TCP、IPv4/IPv6）に対応します。
 
-Serial通信では、senderとreceiverを必要な台数だけ子プロセスとして起動します。FDX通信は子プロセスを起動せず、controllerからCANoeへ直接通信します。FDX Description XMLを設定すると、DataGroupの項目名を指定したpayload生成・応答照合ができます。1つのシナリオ内で複数のsender/receiverを使い、通信方式を組み合わせることができます。
+実行時の中心となる`ControlRunner`（`controller.py`）は、設定・シナリオの読み込み後、シナリオの事前検証、Serial sender/receiver子プロセスの起動・終了、Serial受信通知の管理、ステップ実行、実行ログ管理を統括します。FDXのステップ実行とFDXクライアント／データログの管理は`FdxScenarioRunner`（`fdx_scenario_runner.py`）へ委譲します。設定の解析・正規化は`controller_config.py`、シナリオの検証・正規化は`scenario_validation.py`が担当します。
+
+Serial通信では、senderとreceiverを必要な台数だけ子プロセスとして起動します。FDX通信では子プロセスを起動せず、controllerプロセス内の`FdxClient`からCANoeへ直接通信します。FDX Description XMLを設定すると、DataGroupの項目名を指定したpayload生成・応答照合ができます。1つのシナリオ内で複数のsender/receiverを使い、SerialとFDXを組み合わせることができます。
 
 ## 2. 全体アーキテクチャ
 
@@ -12,60 +14,168 @@ Serial通信では、senderとreceiverを必要な台数だけ子プロセスと
 flowchart LR
     Operator["利用者"]
     CLI["CLI<br/>--profile / --config / --scenario"]
-    Config["configs/*.json<br/>機器・通信設定"]
-    Scenario["scenarios/**/*.json<br/>実行ステップ"]
-    Controller["controller.py<br/>ControlRunner / 検証 / 実行"]
-    TCPServer["ReceiverTCPServer<br/>Serial受信通知を受付"]
+    Config["configs/*.json"]
+    Scenario["scenarios/**/*.json"]
+    Controller["controller.py<br/>ControlRunner"]
+    ConfigLoader["controller_config.py<br/>ControlConfig"]
+    Validator["scenario_validation.py<br/>事前検証・正規化"]
+    Process["process_manager.py"]
+    SenderClient["sender_client.py<br/>SenderClient"]
+    Notify["receiver_notifications.py<br/>ReceiverTCPServer"]
     Queues["receiver別の受信キュー"]
+    FdxRunner["fdx_scenario_runner.py<br/>FdxScenarioRunner"]
     Sender["serial/sender.py<br/>Serial sender子プロセス"]
     Receiver["serial/receiver.py<br/>Serial receiver子プロセス"]
-    Notifier["ControlNotifier"]
     Serial["シリアルポート"]
     DUT["通信対象機器"]
-    FDX["FdxClient<br/>controller内"]
+    Fdx["fdx.py<br/>FdxClient"]
+    Description["fdx_description.py<br/>FDX Description"]
     CANoe["Vector CANoe<br/>FDX UDP/TCP endpoint"]
     Logs["実行単位のログフォルダ"]
 
     Operator --> CLI
     CLI --> Config
     CLI --> Scenario
-    Config --> Controller
-    Scenario --> Controller
+    Config --> ConfigLoader --> Controller
+    Scenario --> Validator --> Controller
 
-    Controller <-->|"TCP コマンド / 応答"| Sender
+    Controller --> Process
+    Controller <-->|"TCP command / response"| SenderClient
+    SenderClient <-->|"TCP"| Sender
     Sender -->|"Serial TX"| Serial
     Serial --> DUT
     DUT --> Serial
     Serial -->|"Serial RX"| Receiver
-    Receiver --> Notifier
-    Notifier -->|"TCP JSON: name + hex"| TCPServer
-    TCPServer --> Queues
+    Receiver -->|"TCP JSON: name + hex"| Notify
+    Notify --> Queues
     Queues --> Controller
 
-    Controller --> FDX
-    FDX <-->|"UDP DataExchange / DataRequest"| CANoe
+    Controller --> FdxRunner
+    FdxRunner --> Fdx
+    FdxRunner --> Description
+    Fdx <-->|"FDX UDP/TCP"| CANoe
 
     Controller --> Logs
     Sender --> Logs
     Receiver --> Logs
-    FDX --> Logs
+    FdxRunner --> Logs
 ```
 
-### コンポーネントの役割
+### 2.1 コンポーネントの役割
 
 | コンポーネント | 役割 |
 | :--- | :--- |
-| `controller.py` | CLI、設定・シナリオの読み込みと検証、ステップ実行、Serial子プロセス管理、FDXクライアント管理、実行ログ管理 |
+| `controller.py` | CLI、`ControlRunner`によるシナリオ実行統括、Serial子プロセスの起動・終了、Serial受信キュー管理、Serial系ステップ実行、FDX実行処理への委譲、実行全体のクリーンアップ |
+| `controller_config.py` | 統合設定JSONの読み込み・検証・正規化。`ControlConfig` dataclassとsender/receiver別設定を構築 |
+| `scenario_validation.py` | シナリオJSONの読み込み、ステップ・通信方式・参照先・値域の事前検証、実行用データの正規化 |
+| `fdx_scenario_runner.py` | FDXステップの実行、sender/receiver endpointごとの`FdxClient`管理、FDXデータログの設定・解放 |
+| `process_manager.py` | Serial sender/receiver子プロセスの起動・停止、一時設定JSONの作成 |
+| `sender_client.py` | ControllerからSerial senderへTCP接続し、コマンド送信と応答受信を行う。接続再利用・再接続・タイムアウトを管理 |
+| `receiver_notifications.py` | Serial receiverからのTCP JSON通知を受信・検証し、receiver別キューへ格納 |
+| `controller_logging.py` | 実行単位ログフォルダの作成、制御・sender・receiverのログ先設定、制御ロガーの初期化 |
+| `config_utils.py` | JSONオブジェクト読み込み、設定値のマージ、パス解決、ログパス解決 |
+| `validation.py` | 文字列・真偽値・整数・数値の共通検証 |
+| `fdx.py` | FDXコマンド／データグラムの生成・解析、UDP/TCPおよびIPv4/IPv6対応の`FdxClient` |
+| `fdx_description.py` | FDX Description XMLの解析、DataGroup/field定義の保持、field値の正規化、payloadのencode/decode |
 | `serial/sender.py` | TCPコマンドを受け取り、シリアルポートへテキストまたはファイル内容を送信 |
 | `serial/receiver.py` | シリアル受信、設定された改行コード単位の分割、受信ログ記録、controllerへのTCP通知 |
-| `serial/line_endings.py` | CR / LF / CRLFのバイト表現、受信データの区切り処理 |
-| `fdx.py` | FDX UDP/TCPパケットの生成・解析とCANoe向けIPv4/IPv6クライアント |
-| `fdx_description.py` | FDX Description XMLのDataGroup解析、名前付きfieldのpayload生成・解析 |
-| `validation.py` | 設定値・シナリオ値の型と範囲の検証 |
-| `config_utils.py` | JSON設定の読み込み・マージ、相対パス解決 |
-| `logging_utils.py` | ログハンドラーとログフォーマッターの生成 |
+| `serial/line_endings.py` | CR / LF / CRLFの検証・バイト表現・受信データ分割 |
+| `time_utils.py` | ミリ秒から秒への変換と単調時計によるミリ秒時刻の取得 |
+| `logging_utils.py` | ロガーハンドラー、テキスト／JSONログフォーマッターの生成 |
 
-FDXのみを使う構成ではSerial用子プロセスとSerial用TCPサーバーは起動しません。Serial receiverが1台以上ある場合にのみ、controller側で`ReceiverTCPServer`を起動します。
+### 2.2 実行時の責務分担
+
+- `ControlRunner`はシナリオ全体の実行順序とライフサイクルを管理します。FDX固有のパケット生成・応答解析は直接実装せず、`FdxScenarioRunner`へ委譲します。
+- `FdxScenarioRunner`はFDX sender/receiver設定を使ってendpointごとに`FdxClient`を遅延生成し、シナリオ終了時にクライアントとFDXデータログを解放します。
+- `scenario_validation.py`は実行前に全ステップを検証します。FDX named fieldについては値の正規化結果をシナリオの実行用コピーに保持し、実行時のencode処理で再度入力値の正規化を行わない構成です。
+- `controller_config.py`は統合設定を読み込み、sender/receiverを名前で引ける辞書へ正規化します。子プロセスへ渡す設定は実行時に一時JSONとして書き出します。
+- Serial sender/receiverだけが子プロセスです。FDX sender/receiverはCANoe側endpointを表す設定上の論理endpointであり、Serial用子プロセスを起動しません。
+- Serial receiverが1台以上ある場合にのみ、controller側で`ReceiverTCPServer`を起動します。FDX receiverだけの構成ではSerial受信通知用TCPサーバーを起動しません。
+
+### 2.3 主な依存関係
+
+```text
+CLI (__init__.py)
+  └─ controller.py
+       ├─ controller_config.py
+       │    ├─ config_utils.py
+       │    ├─ validation.py
+       │    └─ fdx_description.py
+       ├─ scenario_validation.py
+       │    ├─ validation.py
+       │    ├─ fdx.py
+       │    └─ fdx_description.py
+       ├─ sender_client.py
+       ├─ receiver_notifications.py
+       ├─ process_manager.py
+       ├─ controller_logging.py
+       └─ fdx_scenario_runner.py
+            ├─ fdx.py
+            └─ fdx_description.py
+
+serial/sender.py ─┬─ config_utils.py
+                  ├─ validation.py
+                  ├─ serial/line_endings.py
+                  └─ logging_utils.py
+
+serial/receiver.py ┬─ config_utils.py
+                   ├─ validation.py
+                   ├─ serial/line_endings.py
+                   └─ logging_utils.py
+```
+
+上記は主要な実行依存を示します。`controller.py`と`fdx_scenario_runner.py`の間はcontrollerからFDX実行機能を呼び出す方向です。Serial子プロセス側はcontrollerの内部クラスに依存せず、独立したCLIエントリーポイントからも起動できます。
+
+### 2.4 リポジトリ構成
+
+```text
+com-test-controller/
+├── configs/                 # 統合設定プロファイル
+├── scenarios/               # JSONシナリオ
+├── send_files/              # send_fileで使用する送信ファイル
+├── src/com_test_controller/
+│   ├── controller.py
+│   ├── controller_config.py
+│   ├── controller_logging.py
+│   ├── scenario_validation.py
+│   ├── fdx_scenario_runner.py
+│   ├── fdx.py
+│   ├── fdx_description.py
+│   ├── sender_client.py
+│   ├── receiver_notifications.py
+│   ├── process_manager.py
+│   ├── config_utils.py
+│   ├── validation.py
+│   ├── time_utils.py
+│   ├── logging_utils.py
+│   └── serial/
+│       ├── sender.py
+│       ├── receiver.py
+│       └── line_endings.py
+└── tests/
+    ├── fixtures/            # テスト専用FDX XML/JSON
+    └── test_*.py
+```
+
+### 2.5 テスト構成
+
+現在のテストは、設定読み込み・プロファイル選択、共通設定／パス解決、数値検証、タイムアウト単位、Serial改行コード、複数receiver待機、FDXパケット、FDX Description、FDXシナリオ連携、ログフォーマットを対象とします。FDX Descriptionのテスト用XMLは`tests/fixtures/fdx-description-test.xml`に配置されています。
+
+主なテストファイル：
+
+| テストファイル | 主な確認対象 |
+| :--- | :--- |
+| `test_profiles.py` | `--profile`と直接`--config`指定、scenario path制限、送信ファイルの相対パス |
+| `test_config_utils.py` | JSON読み込み、パス解決、ログパス、設定マージ |
+| `test_config_loading.py` | sender/receiver通常設定と正規化済み設定の読み込み |
+| `test_validation.py` | 整数・数値、有限値、境界値、負数許可、型の検証 |
+| `test_timeout_units.py` | 設定値をmsで保持し、socket/process/serial API境界で秒へ変換すること |
+| `test_serial_line_endings.py` | CR/LF/CRLFの送信・受信分割 |
+| `test_wait_for_all.py` | receiver別キューの同時照合、共通timeout |
+| `test_fdx.py` | FDXコマンド、データグラム、UDP/TCP、IPv4/IPv6、応答解析 |
+| `test_fdx_description.py` | XML解析、field正規化、encode/decode、bytearray、byte order |
+| `test_fdx_controller.py` | FDXシナリオ事前検証と実行の連携 |
+| `test_common.py` | ログ時刻のミリ秒表記 |
 
 ## 3. 設定とプロファイル
 
@@ -273,7 +383,7 @@ FDX Description XMLは設定された場合に読み込み、対応する標準�
 
 ### 5.1 ControllerからSerial sender
 
-ControllerはsenderごとにTCP接続を再利用し、UTF-8の1行コマンドを送ります。TCP待受先はsenderの`tcp_host` / `tcp_port`です。senderはシリアル操作をロックで直列化し、各コマンドに対して1行の応答を返します。
+`SenderClient`はsenderごとにTCP接続を再利用し、UTF-8の1行コマンドを送ります。TCP待受先はsenderの`tcp_host` / `tcp_port`です。senderはシリアル操作をロックで直列化し、各コマンドに対して1行の応答を返します。
 
 | 項目 | 形式 |
 | :--- | :--- |
@@ -325,3 +435,12 @@ UDP/IPv4とUDP/IPv6の最大payload長はそれぞれ65,507 bytes、65,527 bytes
 | receiver設定の`log_file`名 | Serial受信データまたはFDX受信payload |
 
 実行ログは`.gitignore`によりGitの追跡対象外です。
+
+
+## 8. 実装上の補足・仕様の読み方
+
+- 本書はこのリポジトリに含まれる実装を説明する設計書です。将来構想や未実装機能を含める場合は、実装済み仕様と区別して記載します。
+- 設定値の時間単位は原則ミリ秒（`*_ms`）です。socket、subprocess、pySerialなど秒単位を受け取るAPIへ渡す境界で秒へ変換します。
+- `README.md`は現時点で内容が空のため、利用者向けの起動手順・前提条件は本書と`pyproject.toml`、設定・シナリオサンプルを参照してください。
+- `pyproject.toml`ではPython 3.11以上、実行時依存として`pyserial>=3.5`、開発依存として`pytest>=8.0`を定義しています。CLI entry pointは`com-test-controller`、`com-test-controller-sender`、`com-test-controller-receiver`です。
+- テスト実行時はプロジェクト環境を使い、依存関係を同期したうえで`uv run pytest`を実行します。OSのシリアルデバイスやCANoe実機を必要とする統合確認と、モック／fixtureで完結する単体テストは区別します。

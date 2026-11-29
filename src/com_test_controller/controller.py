@@ -18,7 +18,12 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from com_test_controller.config_utils import read_json_object, resolve_path as _resolve_path
-from com_test_controller.fdx import FdxClient, MAX_FDX_DATA_SIZE
+from com_test_controller.fdx import (
+    FdxClient,
+    build_datagram,
+    build_fdx_command,
+    max_fdx_data_size,
+)
 from com_test_controller.serial.line_endings import (
     DEFAULT_LINE_ENDING,
     require_line_ending,
@@ -93,10 +98,32 @@ REQUIRED_SERIAL_RECEIVER_CONFIG_KEYS = frozenset(
 )
 OPTIONAL_SERIAL_RECEIVER_CONFIG_KEYS = frozenset({"line_ending"})
 REQUIRED_FDX_CONFIG_KEYS = frozenset({"fdx_host", "fdx_port"})
+FDX_ENDPOINT_OPTIONS = frozenset({"fdx_transport", "fdx_byte_order"})
 SENDER_TRANSPORT_CONFIG_KEYS = frozenset(
     {"transport", "fdx_host", "fdx_port"}
+) | FDX_ENDPOINT_OPTIONS
+RECEIVER_CONFIG_OPTIONAL_KEYS = (
+    frozenset({"transport"}) | REQUIRED_FDX_CONFIG_KEYS | FDX_ENDPOINT_OPTIONS
 )
-RECEIVER_CONFIG_OPTIONAL_KEYS = frozenset({"transport"}) | REQUIRED_FDX_CONFIG_KEYS
+
+
+def _validate_fdx_options(cfg, normalized, location):
+    fdx_transport = require_str(
+        cfg.get("fdx_transport", "udp"),
+        f"{location}.fdx_transport",
+        allow_empty=False,
+    )
+    if fdx_transport not in {"udp", "tcp"}:
+        raise ValueError(f"{location}.fdx_transportはudpまたはtcpにしてください")
+    byte_order = require_str(
+        cfg.get("fdx_byte_order", "little"),
+        f"{location}.fdx_byte_order",
+        allow_empty=False,
+    )
+    if byte_order not in {"little", "big"}:
+        raise ValueError(f"{location}.fdx_byte_orderはlittleまたはbigにしてください")
+    normalized["fdx_transport"] = fdx_transport
+    normalized["fdx_byte_order"] = byte_order
 
 # Logger
 logger = logging.getLogger("control")
@@ -262,6 +289,12 @@ def _parse_senders_section(raw, anchor_dir, default_host, default_port):
         normalized["transport"] = transport
         normalized = _normalize_child_base_dir(normalized, anchor_dir)
         if transport == "serial":
+            unsupported_fdx_options = set(cfg) & FDX_ENDPOINT_OPTIONS
+            if unsupported_fdx_options:
+                raise ValueError(
+                    f"senders.{name}のFDX設定はtransport=fdxの場合のみ指定できます: "
+                    f"{sorted(unsupported_fdx_options)}"
+                )
             host = normalized["tcp_host"] = cfg.get("tcp_host", default_host)
             port = normalized["tcp_port"] = cfg.get("tcp_port", default_port)
 
@@ -302,6 +335,7 @@ def _parse_senders_section(raw, anchor_dir, default_host, default_port):
                 min_value=1,
                 max_value=65535,
             )
+            _validate_fdx_options(cfg, normalized, f"senders.{name}")
         _resolve_child_log_paths(normalized, name, "senders")
 
         senders[name] = normalized
@@ -378,6 +412,12 @@ def _parse_receivers_section(raw, anchor_dir):
         normalized["name"] = name
 
         if transport == "serial":
+            unsupported_fdx_options = set(cfg) & FDX_ENDPOINT_OPTIONS
+            if unsupported_fdx_options:
+                raise ValueError(
+                    f"receivers.{name}のFDX設定はtransport=fdxの場合のみ指定できます: "
+                    f"{sorted(unsupported_fdx_options)}"
+                )
             normalized["line_ending"] = require_line_ending(
                 cfg.get("line_ending", DEFAULT_LINE_ENDING),
                 f"receivers.{name}.line_ending",
@@ -400,6 +440,7 @@ def _parse_receivers_section(raw, anchor_dir):
                 min_value=1,
                 max_value=65535,
             )
+            _validate_fdx_options(cfg, normalized, f"receivers.{name}")
         _resolve_child_log_paths(normalized, name, "receivers")
 
         receivers[name] = normalized
@@ -781,7 +822,9 @@ def validate_scenario(
             _validate_target_transport(step, "sender", config.senders, index, "fdx")
 
         elif step_type == "send_fdx":
-            _validate_target_transport(step, "sender", config.senders, index, "fdx")
+            sender_name = _validate_target_transport(
+                step, "sender", config.senders, index, "fdx"
+            )
             require_int(
                 step.get("group_id"),
                 f"step {index}: send_fdx.group_id",
@@ -802,8 +845,182 @@ def validate_scenario(
                 ) from exc
             if not data:
                 raise ValueError(f"step {index}: send_fdx.data_hexは空にできません")
-            if len(data) > MAX_FDX_DATA_SIZE:
+            maximum_data_size = max_fdx_data_size(
+                config.senders[sender_name].get("fdx_transport", "udp")
+            )
+            if len(data) > maximum_data_size:
                 raise ValueError(f"step {index}: send_fdx.data_hexが長すぎます")
+
+        elif step_type == "send_fdx_commands":
+            sender_name = _validate_target_transport(
+                step, "sender", config.senders, index, "fdx"
+            )
+            commands = step.get("commands")
+            if not isinstance(commands, list) or not commands:
+                raise ValueError(
+                    f"step {index}: send_fdx_commands.commandsは1件以上必要です"
+                )
+
+            endpoint_config = config.senders[sender_name]
+            encoded_commands = []
+            allowed_command_fields = {
+                "data_exchange": {"group_id", "data_hex"},
+                "data_request": {"group_id"},
+                "start_measurement": set(),
+                "stop_measurement": set(),
+                "key": {"key_code"},
+                "free_running_request": {
+                    "group_id",
+                    "flags",
+                    "cycle_time_ns",
+                    "first_duration_ns",
+                },
+                "free_running_cancel": {"group_id"},
+                "status_request": set(),
+                "increment_time": {"timestep_ns"},
+            }
+            for command_index, command in enumerate(commands, start=1):
+                command_path = (
+                    f"step {index}: send_fdx_commands.commands[{command_index}]"
+                )
+                if not isinstance(command, dict):
+                    raise ValueError(f"{command_path}はJSONオブジェクトにしてください")
+                command_type = require_str(
+                    command.get("type"),
+                    f"{command_path}.type",
+                    allow_empty=False,
+                )
+                if command_type not in allowed_command_fields:
+                    raise ValueError(
+                        f"{command_path}.typeは未対応です: {command_type}"
+                    )
+
+                fields = dict(command)
+                del fields["type"]
+                expected_fields = allowed_command_fields[command_type]
+                unknown_fields = set(fields) - expected_fields
+                if unknown_fields:
+                    raise ValueError(
+                        f"{command_path}に未対応のキーがあります: "
+                        f"{sorted(unknown_fields)}"
+                    )
+                if command_type == "data_exchange":
+                    data_hex = require_str(
+                        fields.pop("data_hex", None),
+                        f"{command_path}.data_hex",
+                        allow_empty=False,
+                        allow_newline=False,
+                    )
+                    try:
+                        fields["data"] = bytes.fromhex(data_hex)
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"{command_path}.data_hexは16進数で指定してください"
+                        ) from exc
+                    if not fields["data"]:
+                        raise ValueError(f"{command_path}.data_hexは空にできません")
+
+                try:
+                    encoded_commands.append(
+                        build_fdx_command(
+                            command_type,
+                            byte_order=endpoint_config.get(
+                                "fdx_byte_order", "little"
+                            ),
+                            **fields,
+                        )
+                    )
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"{command_path}: {exc}") from exc
+
+            try:
+                build_datagram(
+                    encoded_commands,
+                    transport=endpoint_config.get("fdx_transport", "udp"),
+                    byte_order=endpoint_config.get("fdx_byte_order", "little"),
+                )
+            except ValueError as exc:
+                raise ValueError(f"step {index}: {exc}") from exc
+
+        elif step_type == "call_fdx_function":
+            sender_name = _validate_target_transport(
+                step, "sender", config.senders, index, "fdx"
+            )
+            function_id = require_int(
+                step.get("function_id"),
+                f"step {index}: call_fdx_function.function_id",
+                min_value=0,
+                max_value=65535,
+            )
+            request_id = require_int(
+                step.get("request_id"),
+                f"step {index}: call_fdx_function.request_id",
+                min_value=0,
+                max_value=65535,
+            )
+            data_hex = require_str(
+                step.get("data_hex", ""),
+                f"step {index}: call_fdx_function.data_hex",
+                allow_newline=False,
+            )
+            try:
+                data = bytes.fromhex(data_hex)
+            except ValueError as exc:
+                raise ValueError(
+                    f"step {index}: call_fdx_function.data_hexは16進数で指定してください"
+                ) from exc
+            one_way = require_bool(
+                step.get("one_way", False),
+                f"step {index}: call_fdx_function.one_way",
+            )
+            expected_data = None
+            if "expected_data_hex" in step:
+                if one_way:
+                    raise ValueError(
+                        f"step {index}: one_way=trueではexpected_data_hexを指定できません"
+                    )
+                expected_data_hex = require_str(
+                    step["expected_data_hex"],
+                    f"step {index}: call_fdx_function.expected_data_hex",
+                    allow_newline=False,
+                )
+                try:
+                    expected_data = bytes.fromhex(expected_data_hex)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"step {index}: call_fdx_function.expected_data_hexは"
+                        "16進数で指定してください"
+                    ) from exc
+
+            if "timeout_ms" in step:
+                require_number(
+                    step["timeout_ms"],
+                    f"step {index}: call_fdx_function.timeout_ms",
+                    allow_zero=False,
+                )
+            elif not one_way:
+                require_number(
+                    settings.get("default_timeout_ms", 10000),
+                    f"step {index}: call_fdx_function.timeout_ms",
+                    allow_zero=False,
+                )
+
+            endpoint_config = config.senders[sender_name]
+            try:
+                command = build_fdx_command(
+                    "function_call",
+                    byte_order=endpoint_config.get("fdx_byte_order", "little"),
+                    function_id=function_id,
+                    request_id=request_id,
+                    data=data,
+                )
+                build_datagram(
+                    [command],
+                    transport=endpoint_config.get("fdx_transport", "udp"),
+                    byte_order=endpoint_config.get("fdx_byte_order", "little"),
+                )
+            except ValueError as exc:
+                raise ValueError(f"step {index}: {exc}") from exc
 
         elif step_type == "wait":
             _reject_legacy_time_keys(
@@ -917,7 +1134,7 @@ def validate_scenario(
                 )
 
         elif step_type == "wait_for_fdx":
-            _validate_target_transport(
+            receiver_name = _validate_target_transport(
                 step, "receiver", config.receivers, index, "fdx"
             )
             require_int(
@@ -940,7 +1157,10 @@ def validate_scenario(
                 raise ValueError(
                     f"step {index}: wait_for_fdx.data_hexは空でない16進数で指定してください"
                 ) from exc
-            if len(data) > MAX_FDX_DATA_SIZE:
+            maximum_data_size = max_fdx_data_size(
+                config.receivers[receiver_name].get("fdx_transport", "udp")
+            )
+            if len(data) > maximum_data_size:
                 raise ValueError(f"step {index}: wait_for_fdx.data_hexが長すぎます")
             if "timeout_ms" in step:
                 require_number(
@@ -952,6 +1172,61 @@ def validate_scenario(
             if on_timeout not in ("stop", "continue"):
                 raise ValueError(
                     f"step {index}: wait_for_fdx.on_timeoutはstopまたはcontinueです"
+                )
+
+        elif step_type == "wait_for_fdx_stream":
+            sender_name = _validate_target_transport(
+                step, "sender", config.senders, index, "fdx"
+            )
+            require_int(
+                step.get("group_id"),
+                f"step {index}: wait_for_fdx_stream.group_id",
+                min_value=0,
+                max_value=65535,
+            )
+            data_hex = require_str(
+                step.get("data_hex"),
+                f"step {index}: wait_for_fdx_stream.data_hex",
+                allow_empty=False,
+                allow_newline=False,
+            )
+            try:
+                data = bytes.fromhex(data_hex)
+            except ValueError as exc:
+                raise ValueError(
+                    f"step {index}: wait_for_fdx_stream.data_hexは"
+                    "16進数で指定してください"
+                ) from exc
+            if not data:
+                raise ValueError(
+                    f"step {index}: wait_for_fdx_stream.data_hexは空にできません"
+                )
+            maximum_data_size = max_fdx_data_size(
+                config.senders[sender_name].get("fdx_transport", "udp")
+            )
+            if len(data) > maximum_data_size:
+                raise ValueError(
+                    f"step {index}: wait_for_fdx_stream.data_hexが長すぎます"
+                )
+            if "timeout_ms" in step:
+                require_number(
+                    step["timeout_ms"],
+                    f"step {index}: wait_for_fdx_stream.timeout_ms",
+                    allow_zero=False,
+                )
+            if step.get("on_timeout", "stop") not in {"stop", "continue"}:
+                raise ValueError(
+                    f"step {index}: wait_for_fdx_stream.on_timeoutは"
+                    "stopまたはcontinueです"
+                )
+
+        elif step_type == "request_fdx_status":
+            _validate_target_transport(step, "sender", config.senders, index, "fdx")
+            if "timeout_ms" in step:
+                require_number(
+                    step["timeout_ms"],
+                    f"step {index}: request_fdx_status.timeout_ms",
+                    allow_zero=False,
                 )
 
         elif step_type == "clear_rx":
@@ -1338,6 +1613,8 @@ class ControlRunner:
             self.fdx_clients[key] = FdxClient(
                 config["fdx_host"],
                 config["fdx_port"],
+                transport=config.get("fdx_transport", "udp"),
+                byte_order=config.get("fdx_byte_order", "little"),
             )
         return self.fdx_clients[key]
 
@@ -1635,6 +1912,90 @@ class ControlRunner:
         data = bytes.fromhex(step["data_hex"])
         self.send_fdx_data(sender_name, step["group_id"], data)
 
+    def execute_send_fdx_commands(self, step):
+        sender_name = step.get("sender")
+        if sender_name is None:
+            sender_name = next(
+                name
+                for name, config in self.config.senders.items()
+                if config.get("transport") == "fdx"
+            )
+        client = self._fdx_client("sender", sender_name)
+        endpoint_config = self.config.senders[sender_name]
+        encoded_commands = []
+        command_summaries = []
+        for command in step["commands"]:
+            command_type = command["type"]
+            fields = {
+                key: value
+                for key, value in command.items()
+                if key not in {"type", "data_hex"}
+            }
+            if "data_hex" in command:
+                fields["data"] = bytes.fromhex(command["data_hex"])
+            encoded_commands.append(
+                build_fdx_command(
+                    command_type,
+                    byte_order=endpoint_config.get("fdx_byte_order", "little"),
+                    **fields,
+                )
+            )
+            command_summaries.append(command_type)
+            if command_type == "data_exchange":
+                self.fdx_data_loggers[("sender", sender_name)].info(
+                    "%s", fields["data"].hex()
+                )
+
+        packet_bytes = client.send_commands(encoded_commands)
+        logger.info(
+            "FDX SEND [%s] commands=%s datagram_bytes=%d",
+            sender_name,
+            command_summaries,
+            packet_bytes,
+        )
+
+    def execute_call_fdx_function(self, step, default_timeout_ms):
+        sender_name = step.get("sender")
+        if sender_name is None:
+            sender_name = next(
+                name
+                for name, config in self.config.senders.items()
+                if config.get("transport") == "fdx"
+            )
+        data = bytes.fromhex(step.get("data_hex", ""))
+        one_way = step.get("one_way", False)
+        timeout = step.get("timeout_ms", default_timeout_ms) / 1000
+        response = self._fdx_client("sender", sender_name).call_function(
+            step["function_id"],
+            step["request_id"],
+            data,
+            timeout,
+            one_way=one_way,
+        )
+        self.fdx_data_loggers[("sender", sender_name)].info(
+            "function_id=%d request_id=%d request=%s response=%s",
+            step["function_id"],
+            step["request_id"],
+            data.hex(),
+            "one-way" if response is None else response.hex(),
+        )
+        if response is not None and "expected_data_hex" in step:
+            expected = bytes.fromhex(step["expected_data_hex"])
+            if response != expected:
+                raise RuntimeError(
+                    f"FDX FunctionCall response mismatch for function "
+                    f"{step['function_id']} request {step['request_id']}: "
+                    f"expected={expected.hex()} actual={response.hex()}"
+                )
+        logger.info(
+            "FDX FUNCTION_CALL [%s] function_id=%d request_id=%d response=%s",
+            sender_name,
+            step["function_id"],
+            step["request_id"],
+            "one-way" if response is None else response.hex(),
+        )
+        return response
+
     def execute_fdx_measurement(self, step, action):
         sender_name = step.get("sender")
         if sender_name is None:
@@ -1657,6 +2018,24 @@ class ControlRunner:
             sender_name,
             packet_bytes,
         )
+
+    def execute_request_fdx_status(self, step, default_timeout_ms):
+        sender_name = step.get("sender")
+        if sender_name is None:
+            sender_name = next(
+                name
+                for name, config in self.config.senders.items()
+                if config.get("transport") == "fdx"
+            )
+        timeout = step.get("timeout_ms", default_timeout_ms) / 1000
+        status = self._fdx_client("sender", sender_name).request_status(timeout)
+        logger.info(
+            "FDX STATUS [%s] state=%s timestamp_ns=%d",
+            sender_name,
+            status.state_name,
+            status.timestamp_ns,
+        )
+        return status
 
     def execute_send_file(self, step, default_send_timeout_ms, index):
         """send_fileステップでテキストファイルを送信する"""
@@ -1939,6 +2318,72 @@ class ControlRunner:
             f"group_id={group_id} data={expected.hex()}"
         )
 
+    def execute_wait_for_fdx_stream(self, step, default_timeout_ms):
+        sender_name = step.get("sender")
+        if sender_name is None:
+            sender_name = next(
+                name
+                for name, config in self.config.senders.items()
+                if config.get("transport") == "fdx"
+            )
+        group_id = step["group_id"]
+        expected = bytes.fromhex(step["data_hex"])
+        timeout = step.get("timeout_ms", default_timeout_ms) / 1000
+        deadline = time.monotonic() + timeout
+        on_timeout = step.get("on_timeout", "stop")
+        client = self._fdx_client("sender", sender_name)
+        data_logger = self.fdx_data_loggers[("sender", sender_name)]
+
+        logger.info(
+            "[WAIT_FOR_FDX_STREAM] sender=%s group_id=%d expected=%s timeout=%.3f",
+            sender_name,
+            group_id,
+            expected.hex(),
+            timeout,
+        )
+
+        while not self.stop_event.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                exchanges = client.receive_data(min(remaining, 0.2))
+            except TimeoutError:
+                continue
+
+            for exchange in exchanges:
+                data_logger.info("%s", exchange.data.hex())
+                if exchange.group_id == group_id and exchange.data == expected:
+                    logger.info(
+                        "[WAIT_FOR_FDX_STREAM] [%s] matched group_id=%d data=%s",
+                        sender_name,
+                        group_id,
+                        exchange.data.hex(),
+                    )
+                    return True
+                logger.info(
+                    "[WAIT_FOR_FDX_STREAM] [%s] received group_id=%d data=%s",
+                    sender_name,
+                    exchange.group_id,
+                    exchange.data.hex(),
+                )
+
+        if self.stop_event.is_set():
+            raise InterruptedError("シナリオが中断されました")
+
+        logger.error(
+            "[WAIT_FOR_FDX_STREAM] timeout: sender=%s group_id=%d expected=%s",
+            sender_name,
+            group_id,
+            expected.hex(),
+        )
+        if on_timeout == "continue":
+            return False
+        raise TimeoutError(
+            f"FDX FreeRunningデータ待ちがタイムアウトしました [{sender_name}] "
+            f"group_id={group_id} data={expected.hex()}"
+        )
+
     def execute_clear_rx(self, step):
         """clear_rxコマンド"""
 
@@ -1968,6 +2413,12 @@ class ControlRunner:
             elif step_type == "send_fdx":
                 self.execute_send_fdx(step)
 
+            elif step_type == "send_fdx_commands":
+                self.execute_send_fdx_commands(step)
+
+            elif step_type == "call_fdx_function":
+                self.execute_call_fdx_function(step, default_timeout_ms)
+
             elif step_type == "start_measurement":
                 self.execute_fdx_measurement(step, "start")
 
@@ -1988,6 +2439,12 @@ class ControlRunner:
 
             elif step_type == "wait_for_fdx":
                 self.execute_wait_for_fdx(step, default_timeout_ms)
+
+            elif step_type == "wait_for_fdx_stream":
+                self.execute_wait_for_fdx_stream(step, default_timeout_ms)
+
+            elif step_type == "request_fdx_status":
+                self.execute_request_fdx_status(step, default_timeout_ms)
 
             elif step_type == "clear_rx":
                 self.execute_clear_rx(step)

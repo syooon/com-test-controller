@@ -37,8 +37,8 @@ uv run python -m compileall -q src tests
 | ファイル | テスト数 | 検証内容 |
 | :--- | ---: | :--- |
 | `tests/test_common.py` | 1 | console / fileログの日時が`秒.ミリ秒`形式で一度だけ出力されること |
-| `tests/test_fdx.py` | 6 | FDX DataExchange生成・解析、DataRequestと計測制御コマンド生成、不正署名の拒否、UDP応答データの取得、UDPペイロード上限の検証 |
-| `tests/test_fdx_controller.py` | 1 | ControllerシナリオからFDX計測制御・送信・DataRequest・応答照合までをローカルUDPモックで統合検証 |
+| `tests/test_fdx.py` | 14 | FDX 2.1ヘッダー、複数コマンド、byte order、UDP/TCP framing、DataExchange / DataRequest、FreeRunning・Status・FunctionCall command、応答解析とエラー処理、command/datagram長の検証 |
+| `tests/test_fdx_controller.py` | 1 | ControllerシナリオからFDX計測制御、複数コマンドdatagram、FreeRunning受信、StatusRequest、FunctionCall応答までをローカルUDPモックで統合検証。TCP用データ上限も検証 |
 | `tests/test_profiles.py` | 5 | プロファイルとシナリオのパス解決、既存の明示パス指定、プロファイル外パスの拒否、`basic-serial`設定・シナリオ検証、`send_file.file`のシナリオ基準解決 |
 | `tests/test_serial_line_endings.py` | 7 | Serial senderの送信改行、ファイル送信改行、receiverの分割、設定値の検証と既定値 |
 | `tests/test_timeout_units.py` | 8 | `ControlConfig`がcontrollerタイムアウトをミリ秒単位で保持し、ソケット・送信・起動待ち・子プロセス終了の各境界で秒へ変換すること、sender / receiver設定のミリ秒変換、sender単体設定パスの必須化 |

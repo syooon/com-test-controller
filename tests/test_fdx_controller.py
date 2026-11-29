@@ -12,7 +12,13 @@ from com_test_controller.controller import (
     load_config,
     validate_scenario,
 )
-from com_test_controller.fdx import MAX_FDX_DATA_SIZE, build_data_exchange
+from com_test_controller.fdx import (
+    MAX_FDX_DATA_SIZE,
+    build_datagram,
+    build_data_exchange,
+    build_fdx_command,
+    max_fdx_data_size,
+)
 
 
 class FdxControllerTests(unittest.TestCase):
@@ -27,35 +33,92 @@ class FdxControllerTests(unittest.TestCase):
 
         def serve():
             try:
-                for _ in range(4):
+                for _ in range(7):
                     packet, peer = server.recvfrom(65535)
-                    command_size, command_code = struct.unpack_from("<HH", packet, 16)
-                    if command_code in (0x0001, 0x0002):
-                        if command_size != 4:
-                            raise AssertionError(
-                                f"unexpected measurement command size={command_size}"
+                    command_count = struct.unpack_from("<H", packet, 10)[0]
+                    offset = 16
+                    for _ in range(command_count):
+                        command_size, command_code = struct.unpack_from(
+                            "<HH", packet, offset
+                        )
+                        if command_code in (0x0001, 0x0002):
+                            if command_size != 4:
+                                raise AssertionError(
+                                    f"unexpected measurement command size={command_size}"
+                                )
+                            received_commands.append(command_code)
+                        elif command_code == 0x0006:
+                            group_id = struct.unpack_from("<H", packet, offset + 4)[0]
+                            received_commands.append((command_code, group_id))
+                            server.sendto(
+                                build_data_exchange(
+                                    group_id,
+                                    response_data,
+                                    sequence_number=2,
+                                ),
+                                peer,
                             )
-                        received_commands.append(command_code)
-                    elif command_code == 0x0006:
-                        received_commands.append(command_code)
-                        group_id = struct.unpack_from("<H", packet, 20)[0]
-                        server.sendto(
-                            build_data_exchange(
-                                group_id,
-                                response_data,
-                                sequence_number=2,
-                            ),
-                            peer,
-                        )
-                    elif command_code == 0x0005:
-                        group_id, data_size = struct.unpack_from("<HH", packet, 20)
-                        received_commands.append(
-                            (command_code, group_id, packet[24 : 24 + data_size])
-                        )
-                    else:
-                        raise AssertionError(
-                            f"unexpected FDX command size={command_size} code={command_code}"
-                        )
+                        elif command_code == 0x0005:
+                            group_id, data_size = struct.unpack_from(
+                                "<HH", packet, offset + 4
+                            )
+                            received_commands.append(
+                                (
+                                    command_code,
+                                    group_id,
+                                    packet[offset + 8 : offset + 8 + data_size],
+                                )
+                            )
+                        elif command_code == 0x000A:
+                            received_commands.append(command_code)
+                            status = struct.pack("<HHB3xq", 16, 4, 3, 123456789)
+                            server.sendto(
+                                build_datagram([status], sequence_number=3),
+                                peer,
+                            )
+                        elif command_code == 0x000C:
+                            function_id, request_id, data_size = struct.unpack_from(
+                                "<HHH", packet, offset + 4
+                            )
+                            received_commands.append(
+                                (command_code, function_id, request_id, data_size)
+                            )
+                            response = build_fdx_command(
+                                "function_call",
+                                function_id=function_id,
+                                request_id=request_id,
+                                data=b"\x03\x00\x00\x00",
+                            )
+                            server.sendto(
+                                build_datagram([response], sequence_number=4),
+                                peer,
+                            )
+                        elif command_code == 0x0008:
+                            group_id, flags, cycle_time, first_duration = (
+                                struct.unpack_from("<HHII", packet, offset + 4)
+                            )
+                            received_commands.append(
+                                (
+                                    command_code,
+                                    group_id,
+                                    flags,
+                                    cycle_time,
+                                    first_duration,
+                                )
+                            )
+                            server.sendto(
+                                build_data_exchange(
+                                    group_id,
+                                    b"\xaa\xbb",
+                                    sequence_number=5,
+                                ),
+                                peer,
+                            )
+                        else:
+                            raise AssertionError(
+                                f"unexpected FDX command size={command_size} code={command_code}"
+                            )
+                        offset += command_size
             except Exception as exc:
                 server_error.append(exc)
             finally:
@@ -114,10 +177,50 @@ class FdxControllerTests(unittest.TestCase):
                                 "data_hex": "010203",
                             },
                             {
+                                "type": "send_fdx_commands",
+                                "sender": "fdx_tx",
+                                "commands": [
+                                    {
+                                        "type": "data_exchange",
+                                        "group_id": 8,
+                                        "data_hex": "aabb",
+                                    },
+                                    {"type": "data_request", "group_id": 1},
+                                    {
+                                        "type": "free_running_request",
+                                        "group_id": 8,
+                                        "flags": 4,
+                                        "cycle_time_ns": 1000000,
+                                        "first_duration_ns": 0,
+                                    },
+                                ],
+                            },
+                            {
+                                "type": "wait_for_fdx_stream",
+                                "sender": "fdx_tx",
+                                "group_id": 8,
+                                "data_hex": "aabb",
+                                "timeout_ms": 1000,
+                            },
+                            {
                                 "type": "wait_for_fdx",
                                 "receiver": "fdx_rx",
                                 "group_id": 1,
                                 "data_hex": response_data.hex(),
+                                "timeout_ms": 1000,
+                            },
+                            {
+                                "type": "request_fdx_status",
+                                "sender": "fdx_tx",
+                                "timeout_ms": 1000,
+                            },
+                            {
+                                "type": "call_fdx_function",
+                                "sender": "fdx_tx",
+                                "function_id": 1,
+                                "request_id": 17,
+                                "data_hex": "0100000002000000",
+                                "expected_data_hex": "03000000",
                                 "timeout_ms": 1000,
                             },
                             {
@@ -143,6 +246,70 @@ class FdxControllerTests(unittest.TestCase):
             }
             with self.assertRaisesRegex(ValueError, "send_fdx.data_hexが長すぎます"):
                 validate_scenario(oversized_scenario, config)
+            tcp_config_path = root / "tcp-config.json"
+            tcp_config_path.write_text(
+                json.dumps(
+                    {
+                        "control": {"base_dir": ".", "log_dir": "logs"},
+                        "senders": [
+                            {
+                                "name": "fdx_tx",
+                                "transport": "fdx",
+                                "fdx_transport": "tcp",
+                                "fdx_host": "127.0.0.1",
+                                "fdx_port": server_port,
+                                "base_dir": ".",
+                                "log_dir": "logs",
+                                "log_file": "fdx_tx.log",
+                            }
+                        ],
+                        "receivers": [
+                            {
+                                "name": "fdx_rx",
+                                "transport": "fdx",
+                                "fdx_transport": "tcp",
+                                "fdx_host": "127.0.0.1",
+                                "fdx_port": server_port,
+                                "base_dir": ".",
+                                "log_dir": "logs",
+                                "log_file": "fdx_rx.log",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            tcp_config = load_config(tcp_config_path, explicit=True)
+            validate_scenario(
+                {
+                    "steps": [
+                        {
+                            "type": "send_fdx",
+                            "sender": "fdx_tx",
+                            "group_id": 1,
+                            "data_hex": (
+                                b"\x00" * max_fdx_data_size("tcp")
+                            ).hex(),
+                        }
+                    ]
+                },
+                tcp_config,
+            )
+            validate_scenario(
+                {
+                    "steps": [
+                        {
+                            "type": "wait_for_fdx",
+                            "receiver": "fdx_rx",
+                            "group_id": 1,
+                            "data_hex": (
+                                b"\x00" * max_fdx_data_size("tcp")
+                            ).hex(),
+                        }
+                    ]
+                },
+                tcp_config,
+            )
             oversized_response = {
                 "steps": [
                     {
@@ -179,7 +346,12 @@ class FdxControllerTests(unittest.TestCase):
             [
                 0x0001,
                 (0x0005, 2, b"\x01\x02\x03"),
-                0x0006,
+                (0x0005, 8, b"\xaa\xbb"),
+                (0x0006, 1),
+                (0x0008, 8, 4, 1000000, 0),
+                (0x0006, 1),
+                0x000A,
+                (0x000C, 1, 17, 8),
                 0x0002,
             ],
         )

@@ -33,13 +33,6 @@ from com_test_controller.serial.line_endings import (
     require_line_ending as _require_line_ending,
 )
 
-# ============================================================
-# デフォルト設定
-# ============================================================
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-DEFAULT_CONFIG_FILE = SCRIPT_DIR.parents[2] / "configs" / "sender_config.json"
-
 DEFAULT_CONFIG = {
     "base_dir": None,
     "serial_port": "/tmp/ttyV0",
@@ -76,11 +69,12 @@ class SenderConfig:
 
 def load_config(config_path=None, *, explicit=False):
     """JSON設定ファイルを読み込み、SenderConfigを構築する。"""
+    if config_path is None:
+        raise ValueError("sender設定ファイルのパスが指定されていません")
+
     merged, anchor_dir = merge_json_config(
         DEFAULT_CONFIG,
         config_path,
-        DEFAULT_CONFIG_FILE,
-        SCRIPT_DIR,
         explicit=explicit,
     )
 
@@ -126,10 +120,11 @@ def load_config(config_path=None, *, explicit=False):
 
 def load_normalized_config(config_path):
     """controler.pyが正規化済みの設定を読み込む。既定値の再適用は行わない。"""
+    if config_path is None:
+        raise ValueError("正規化済みsender設定のパスが指定されていません")
+
     raw, _target_path, _anchor_dir = read_json_object(
         config_path,
-        DEFAULT_CONFIG_FILE,
-        SCRIPT_DIR,
         explicit=True,
     )
     missing_keys = set(DEFAULT_CONFIG) - set(raw)
@@ -830,8 +825,8 @@ def cli_main():
         "-c",
         "--config",
         type=Path,
-        default=None,
-        help="JSON configuration file (default: configs/sender_config.json)",
+        required=True,
+        help="JSON configuration file",
     )
     parser.add_argument(
         "--normalized-config",

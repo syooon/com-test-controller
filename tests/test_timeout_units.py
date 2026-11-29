@@ -9,6 +9,10 @@ from com_test_controller.serial.sender import load_config as load_sender_config
 
 
 class TimeoutUnitTests(unittest.TestCase):
+    def test_sender_config_path_must_be_explicit(self):
+        with self.assertRaisesRegex(ValueError, "sender設定ファイルのパス"):
+            load_sender_config()
+
     def test_controller_config_converts_milliseconds_to_runtime_seconds(self):
         project_root = Path(__file__).resolve().parents[1]
         config = load_config(project_root / "configs/basic-serial.json", explicit=True)

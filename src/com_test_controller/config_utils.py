@@ -34,7 +34,14 @@ def read_json_object(config_path, default_config_file=None, script_dir=None, *, 
     return raw, target, target.parent
 
 
-def merge_json_config(defaults, config_path, default_config_file, script_dir, *, explicit=False):
+def merge_json_config(
+    defaults,
+    config_path,
+    default_config_file=None,
+    script_dir=None,
+    *,
+    explicit=False,
+):
     raw, target, anchor_dir = read_json_object(
         config_path,
         default_config_file,

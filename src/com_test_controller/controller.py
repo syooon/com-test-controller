@@ -17,7 +17,11 @@ import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from com_test_controller.config_utils import read_json_object, resolve_path as _resolve_path
+from com_test_controller.config_utils import (
+    read_json_object,
+    resolve_log_paths as _resolve_log_paths,
+    resolve_path as _resolve_path,
+)
 from com_test_controller.fdx import (
     FdxClient,
     build_datagram,
@@ -199,6 +203,10 @@ def format_time(epoch=None):
     return moment.astimezone().isoformat(timespec="milliseconds")
 
 
+def _monotonic_ms() -> float:
+    return time.monotonic_ns() / 1_000_000
+
+
 def is_match(received, expected, match_type):
     """受信データと期待値を比較する"""
 
@@ -252,11 +260,20 @@ def _normalize_child_base_dir(child_cfg, anchor_dir):
 
 
 def _resolve_child_log_paths(normalized, name, role):
-    base_dir = Path(normalized["base_dir"])
-    require_str(normalized["log_dir"], f"{role}.{name}.log_dir", allow_empty=False)
-    require_str(normalized["log_file"], f"{role}.{name}.log_file", allow_empty=False)
-    log_dir = _resolve_path(normalized["log_dir"], base_dir)
-    log_file = _resolve_path(normalized["log_file"], log_dir)
+    base_dir = Path(
+        require_str(
+            normalized["base_dir"],
+            f"{role}.{name}.base_dir",
+            allow_empty=False,
+        )
+    )
+    log_dir_raw = require_str(
+        normalized["log_dir"], f"{role}.{name}.log_dir", allow_empty=False
+    )
+    log_file_raw = require_str(
+        normalized["log_file"], f"{role}.{name}.log_file", allow_empty=False
+    )
+    log_dir, log_file = _resolve_log_paths(log_dir_raw, log_file_raw, base_dir)
     normalized["log_dir"] = str(log_dir)
     normalized["log_file"] = str(log_file)
 
@@ -506,7 +523,7 @@ def load_config(config_path=None, *, explicit=False):
     """統合JSON設定ファイル(control / senders / receivers)を読み込む"""
 
     merged_control = dict(DEFAULT_CONTROL_CONFIG)
-    raw, _target_path, anchor_dir = read_json_object(
+    raw, _, anchor_dir = read_json_object(
         config_path,
         DEFAULT_CONFIG_FILE,
         SCRIPT_DIR,
@@ -1393,31 +1410,39 @@ class SenderClient:
     - 接続が切れていた場合や想定外データ受信時は、送信前に検出して再接続する
     """
 
-    def __init__(self, host, port, name="default", connect_timeout=3.0):
+    def __init__(
+        self,
+        host,
+        port,
+        name="default",
+        connect_timeout_ms: float = 3000,
+    ):
         self.host = host
         self.port = port
         self.name = name
-        self.connect_timeout = connect_timeout
+        self.connect_timeout_ms = connect_timeout_ms
         self._sock: socket.socket | None = None
         self._buffer = b""
         self._lock = threading.Lock()
 
     # ---------------- 接続管理 ----------------
 
-    def connect(self, timeout=None):
+    def connect(self, timeout_ms: float | None = None) -> None:
         with self._lock:
-            self._connect_locked(self.connect_timeout if timeout is None else timeout)
+            self._connect_locked(
+                self.connect_timeout_ms if timeout_ms is None else timeout_ms
+            )
 
     def close(self):
         with self._lock:
             self._close_locked()
 
-    def _connect_locked(self, timeout):
+    def _connect_locked(self, timeout_ms: float) -> None:
         self._close_locked()
 
         sock = socket.create_connection(
             (self.host, self.port),
-            timeout=timeout,
+            timeout=timeout_ms / 1000,
         )
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
@@ -1479,8 +1504,8 @@ class SenderClient:
 
     # ---------------- 送受信 ----------------
 
-    def _read_line_locked(self, timeout):
-        deadline = time.monotonic() + timeout
+    def _read_line_locked(self, timeout_ms: float) -> str:
+        deadline_ms = _monotonic_ms() + timeout_ms
         sock = self._require_socket_locked()
 
         while True:
@@ -1492,14 +1517,14 @@ class SenderClient:
 
                 return line.decode("utf-8", errors="replace").rstrip("\r")
 
-            remaining = deadline - time.monotonic()
+            remaining_ms = deadline_ms - _monotonic_ms()
 
-            if remaining <= 0:
+            if remaining_ms <= 0:
                 raise TimeoutError(
                     f"sender.py[{self.name}]からの応答待ちがタイムアウトしました"
                 )
 
-            sock.settimeout(remaining)
+            sock.settimeout(remaining_ms / 1000)
 
             try:
                 chunk = sock.recv(4096)
@@ -1514,7 +1539,7 @@ class SenderClient:
 
             self._buffer += chunk
 
-    def request(self, command, timeout):
+    def request(self, command: str, timeout_ms: float) -> str:
         """
         コマンドを1行送信し、応答1行を受け取って返す。
 
@@ -1530,12 +1555,12 @@ class SenderClient:
                 if self._sock is not None:
                     logger.warning("sender.py[%s]との接続を再確立します", self.name)
 
-                self._connect_locked(self.connect_timeout)
+                self._connect_locked(self.connect_timeout_ms)
 
             try:
                 try:
                     sock = self._require_socket_locked()
-                    sock.settimeout(timeout)
+                    sock.settimeout(timeout_ms / 1000)
                     sock.sendall(data)
 
                 except ConnectionError:
@@ -1545,12 +1570,12 @@ class SenderClient:
                         self.name,
                     )
 
-                    self._connect_locked(self.connect_timeout)
+                    self._connect_locked(self.connect_timeout_ms)
                     sock = self._require_socket_locked()
-                    sock.settimeout(timeout)
+                    sock.settimeout(timeout_ms / 1000)
                     sock.sendall(data)
 
-                return self._read_line_locked(timeout)
+                return self._read_line_locked(timeout_ms)
 
             except BaseException:
                 # 状態が不明なので接続を破棄する(KeyboardInterrupt含む)
@@ -1660,7 +1685,7 @@ def start_process(module_name, name, cwd, extra_args=None):
     )
 
 
-def stop_process(process, name, shutdown_timeout):
+def stop_process(process, name, shutdown_timeout_ms):
     """子プロセスを安全に終了する"""
 
     if process is None:
@@ -1675,7 +1700,7 @@ def stop_process(process, name, shutdown_timeout):
     process.terminate()
 
     try:
-        process.wait(timeout=shutdown_timeout)
+        process.wait(timeout=shutdown_timeout_ms / 1000)
 
     except subprocess.TimeoutExpired:
         logger.warning(
@@ -1719,7 +1744,7 @@ class ControlRunner:
                     scfg["tcp_host"],
                     scfg["tcp_port"],
                     name=name,
-                    connect_timeout=self.config.connect_timeout_ms / 1000,
+                    connect_timeout_ms=self.config.connect_timeout_ms,
                 )
                 for name, scfg in self.config.senders.items()
                 if scfg.get("transport", "serial") == "serial"
@@ -1787,7 +1812,7 @@ class ControlRunner:
             data_logger.propagate = True
         self.fdx_data_loggers.clear()
 
-    def send_command(self, text, sender_name=None, timeout=None):
+    def send_command(self, text, sender_name=None, timeout_ms=None):
         """
         指定したsender.pyへテキスト送信コマンドを送り、送信完了まで待つ。
 
@@ -1802,22 +1827,22 @@ class ControlRunner:
 
         client = self.sender_clients[sender_name]
 
-        if timeout is None:
-            timeout = self.config.default_send_timeout_ms / 1000
+        if timeout_ms is None:
+            timeout_ms = self.config.default_send_timeout_ms
 
         require_str(text, "send.text", allow_newline=False)
 
         command = f"send {shlex.quote(text)}"
-        started = time.monotonic()
+        started_ms = _monotonic_ms()
 
         try:
-            response = client.request(command, timeout)
+            response = client.request(command, timeout_ms)
 
         except OSError:
             logger.exception("sender.py[%s]への送信指示に失敗しました", sender_name)
             raise
 
-        elapsed = time.monotonic() - started
+        elapsed_ms = _monotonic_ms() - started_ms
 
         if not response.startswith("OK"):
             logger.error(
@@ -1832,11 +1857,11 @@ class ControlRunner:
             )
 
         logger.info(
-            "SEND [%s] completed: %r (%s, %.3f sec)",
+            "SEND [%s] completed: %r (%s, %.3f ms)",
             sender_name,
             text,
             response,
-            elapsed,
+            elapsed_ms,
         )
 
         return response
@@ -1854,7 +1879,13 @@ class ControlRunner:
         )
         return packet_bytes
 
-    def send_file_command(self, filename, sender_name=None, timeout=None, encoding=None):
+    def send_file_command(
+        self,
+        filename,
+        sender_name=None,
+        timeout_ms=None,
+        encoding=None,
+    ):
         """指定senderへテキストファイル送信コマンドを送り、完了まで待つ"""
 
         if sender_name is None:
@@ -1864,8 +1895,8 @@ class ControlRunner:
 
         client = self.sender_clients[sender_name]
 
-        if timeout is None:
-            timeout = self.config.default_send_timeout_ms / 1000
+        if timeout_ms is None:
+            timeout_ms = self.config.default_send_timeout_ms
 
         filename = require_str(
             str(filename),
@@ -1883,14 +1914,14 @@ class ControlRunner:
             )
             command += f" --encoding {shlex.quote(encoding)}"
 
-        started = time.monotonic()
+        started_ms = _monotonic_ms()
         try:
-            response = client.request(command, timeout)
+            response = client.request(command, timeout_ms)
         except OSError:
             logger.exception("sender.py[%s]へのファイル送信指示に失敗しました", sender_name)
             raise
 
-        elapsed = time.monotonic() - started
+        elapsed_ms = _monotonic_ms() - started_ms
         if not response.startswith("OK"):
             logger.error(
                 "SEND_FILE [%s] failed: %r -> %s",
@@ -1903,25 +1934,25 @@ class ControlRunner:
             )
 
         logger.info(
-            "SEND_FILE [%s] completed: %r (%s, %.3f sec)",
+            "SEND_FILE [%s] completed: %r (%s, %.3f ms)",
             sender_name,
             filename,
             response,
-            elapsed,
+            elapsed_ms,
         )
         return response
 
-    def wait_sender_ready(self, sender_name, timeout=None):
+    def wait_sender_ready(self, sender_name, timeout_ms=None):
         """指定sender.pyのTCPサーバーが起動するまで待機し、常時接続を確立する"""
 
-        if timeout is None:
-            timeout = self.config.startup_timeout_ms / 1000
+        if timeout_ms is None:
+            timeout_ms = self.config.startup_timeout_ms
 
         client = self.sender_clients[sender_name]
         process = self.sender_processes.get(sender_name)
-        deadline = time.monotonic() + timeout
+        deadline_ms = _monotonic_ms() + timeout_ms
 
-        while time.monotonic() < deadline:
+        while _monotonic_ms() < deadline_ms:
             if self.stop_event.is_set():
                 raise InterruptedError("起動処理が中断されました")
 
@@ -1929,9 +1960,9 @@ class ControlRunner:
                 raise RuntimeError(f"sender.py[{sender_name}]が起動途中で終了しました")
 
             try:
-                client.connect(timeout=0.5)
+                client.connect(timeout_ms=500)
 
-                response = client.request("ping", timeout=2)
+                response = client.request("ping", timeout_ms=2000)
 
                 if response.startswith("OK"):
                     logger.info("sender.py[%s] ready", sender_name)
@@ -1947,7 +1978,7 @@ class ControlRunner:
                 pass
 
             client.close()
-            time.sleep(0.2)
+            time.sleep(200 / 1000)
 
         raise TimeoutError(f"sender.py[{sender_name}]の起動待ちがタイムアウトしました")
 
@@ -1965,7 +1996,7 @@ class ControlRunner:
             stop_process(
                 proc,
                 f"receiver.py[{name}]",
-                self.config.shutdown_timeout_ms / 1000,
+                self.config.shutdown_timeout_ms,
             )
         self.receiver_processes.clear()
 
@@ -1973,7 +2004,7 @@ class ControlRunner:
             stop_process(
                 proc,
                 f"sender.py[{name}]",
-                self.config.shutdown_timeout_ms / 1000,
+                self.config.shutdown_timeout_ms,
             )
         self.sender_processes.clear()
 
@@ -2027,18 +2058,22 @@ class ControlRunner:
 
         text = step["text"]
         repeat = step.get("repeat", 1)
-        interval = step.get("interval_ms", 0) / 1000
-        timeout = step.get("timeout_ms", default_send_timeout_ms) / 1000
+        interval_ms = step.get("interval_ms", 0)
+        timeout_ms = step.get("timeout_ms", default_send_timeout_ms)
 
         for index in range(repeat):
             if self.stop_event.is_set():
                 raise InterruptedError("シナリオが中断されました")
 
             # sender.pyの応答(送信完了)を待ってから次へ進む
-            self.send_command(text, sender_name=sender_name, timeout=timeout)
+            self.send_command(
+                text,
+                sender_name=sender_name,
+                timeout_ms=timeout_ms,
+            )
 
-            if index < repeat - 1 and interval > 0:
-                if self.stop_event.wait(interval):
+            if index < repeat - 1 and interval_ms > 0:
+                if self.stop_event.wait(interval_ms / 1000):
                     raise InterruptedError("シナリオが中断されました")
 
     def execute_send_fdx(self, step):
@@ -2132,12 +2167,12 @@ class ControlRunner:
             )
         data = bytes.fromhex(step.get("data_hex", ""))
         one_way = step.get("one_way", False)
-        timeout = step.get("timeout_ms", default_timeout_ms) / 1000
+        timeout_ms = step.get("timeout_ms", default_timeout_ms)
         response = self._fdx_client("sender", sender_name).call_function(
             step["function_id"],
             step["request_id"],
             data,
-            timeout,
+            timeout_ms,
             one_way=one_way,
         )
         self.fdx_data_loggers[("sender", sender_name)].info(
@@ -2195,8 +2230,8 @@ class ControlRunner:
                 for name, config in self.config.senders.items()
                 if config.get("transport") == "fdx"
             )
-        timeout = step.get("timeout_ms", default_timeout_ms) / 1000
-        status = self._fdx_client("sender", sender_name).request_status(timeout)
+        timeout_ms = step.get("timeout_ms", default_timeout_ms)
+        status = self._fdx_client("sender", sender_name).request_status(timeout_ms)
         logger.info(
             "FDX STATUS [%s] state=%s timestamp_ns=%d",
             sender_name,
@@ -2223,17 +2258,17 @@ class ControlRunner:
         self.send_file_command(
             path,
             sender_name=sender_name,
-            timeout=step.get("timeout_ms", default_send_timeout_ms) / 1000,
+            timeout_ms=step.get("timeout_ms", default_send_timeout_ms),
             encoding=step.get("encoding"),
         )
 
     def execute_wait(self, step):
         """waitコマンド"""
 
-        seconds = step["milliseconds"] / 1000
-        logger.info("[WAIT] %.3f seconds", seconds)
+        wait_ms = step["milliseconds"]
+        logger.info("[WAIT] %.3f ms", wait_ms)
 
-        if self.stop_event.wait(seconds):
+        if self.stop_event.wait(wait_ms / 1000):
             raise InterruptedError("シナリオが中断されました")
 
     def execute_wait_for(self, step, default_timeout_ms, index=None):
@@ -2251,36 +2286,36 @@ class ControlRunner:
 
         expected = step["text"]
         match_type = step.get("match", "exact")
-        timeout = step.get("timeout_ms", default_timeout_ms) / 1000
+        timeout_ms = step.get("timeout_ms", default_timeout_ms)
         on_timeout = step.get("on_timeout", "stop")
 
         logger.info(
-            "[WAIT_FOR] receiver=%s expected=%r match=%s timeout=%.3f",
+            "[WAIT_FOR] receiver=%s expected=%r match=%s timeout=%.3f ms",
             receiver_name,
             expected,
             match_type,
-            timeout,
+            timeout_ms,
         )
 
-        started = time.monotonic()
-        deadline = started + timeout
+        started_ms = _monotonic_ms()
+        deadline_ms = started_ms + timeout_ms
 
         matched_item = None
         checked_count = 0
         mismatches = []
 
         while not self.stop_event.is_set():
-            remaining = deadline - time.monotonic()
+            remaining_ms = deadline_ms - _monotonic_ms()
 
             try:
-                if remaining <= 0:
+                if remaining_ms <= 0:
                     # timeout=0 の場合でもキューに溜まっている受信済みデータは確認する
                     item = target_queue.get_nowait()
                 else:
-                    item = target_queue.get(timeout=min(remaining, 0.2))
+                    item = target_queue.get(timeout=min(remaining_ms, 200) / 1000)
 
             except queue.Empty:
-                if remaining <= 0:
+                if remaining_ms <= 0:
                     break
                 continue
 
@@ -2299,33 +2334,33 @@ class ControlRunner:
 
             mismatches.append((received_at, received))
 
-        elapsed = time.monotonic() - started
+        elapsed_ms = _monotonic_ms() - started_ms
         if matched_item is not None:
             logger.info(
-                "[WAIT_FOR] [%s] matched: %r checked=%d elapsed=%.3f sec",
+                "[WAIT_FOR] [%s] matched: %r checked=%d elapsed=%.3f ms",
                 receiver_name,
                 matched_item[1],
                 checked_count,
-                elapsed,
+                elapsed_ms,
             )
             return True
 
         if self.stop_event.is_set():
             logger.warning(
-                "[WAIT_FOR] [%s] interrupted checked=%d elapsed=%.3f sec",
+                "[WAIT_FOR] [%s] interrupted checked=%d elapsed=%.3f ms",
                 receiver_name,
                 checked_count,
-                elapsed,
+                elapsed_ms,
             )
             raise InterruptedError("シナリオが中断されました")
 
         logger.error(
-            "[WAIT_FOR] [%s] timeout: expected=%r checked=%d mismatch=%d elapsed=%.3f sec",
+            "[WAIT_FOR] [%s] timeout: expected=%r checked=%d mismatch=%d elapsed=%.3f ms",
             receiver_name,
             expected,
             checked_count,
             len(mismatches),
-            elapsed,
+            elapsed_ms,
         )
         for mismatch_index, (received_at, received) in enumerate(mismatches, start=1):
             logger.warning(
@@ -2346,15 +2381,15 @@ class ControlRunner:
     def execute_wait_for_all(self, step, default_timeout_ms):
         checks = {check["receiver"]: check for check in step["checks"]}
         pending = dict(checks)
-        timeout = step.get("timeout_ms", default_timeout_ms) / 1000
-        deadline = time.monotonic() + timeout
+        timeout_ms = step.get("timeout_ms", default_timeout_ms)
+        deadline_ms = _monotonic_ms() + timeout_ms
         on_timeout = step.get("on_timeout", "stop")
-        drain_initial_queues = timeout == 0
+        drain_initial_queues = timeout_ms == 0
 
         logger.info(
-            "[WAIT_FOR_ALL] receivers=%s timeout=%.3f",
+            "[WAIT_FOR_ALL] receivers=%s timeout=%.3f ms",
             sorted(pending),
-            timeout,
+            timeout_ms,
         )
 
         while pending and not self.stop_event.is_set():
@@ -2365,7 +2400,7 @@ class ControlRunner:
                 check = pending[receiver_name]
 
                 while True:
-                    if not drain_initial_queues and time.monotonic() >= deadline:
+                    if not drain_initial_queues and _monotonic_ms() >= deadline_ms:
                         break
                     try:
                         received_at, received = target_queue.get_nowait()
@@ -2396,11 +2431,11 @@ class ControlRunner:
             if not pending:
                 return True
 
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            remaining_ms = deadline_ms - _monotonic_ms()
+            if remaining_ms <= 0:
                 break
             if not made_progress:
-                self.stop_event.wait(min(remaining, 0.05))
+                self.stop_event.wait(min(remaining_ms, 50) / 1000)
             drain_initial_queues = False
 
         if self.stop_event.is_set():
@@ -2427,27 +2462,27 @@ class ControlRunner:
 
         group_id = step["group_id"]
         expected = bytes.fromhex(step["data_hex"])
-        timeout = step.get("timeout_ms", default_timeout_ms) / 1000
+        timeout_ms = step.get("timeout_ms", default_timeout_ms)
         on_timeout = step.get("on_timeout", "stop")
-        deadline = time.monotonic() + timeout
+        deadline_ms = _monotonic_ms() + timeout_ms
         client = self._fdx_client("receiver", receiver_name)
         data_logger = self.fdx_data_loggers[("receiver", receiver_name)]
 
         logger.info(
-            "[WAIT_FOR_FDX] receiver=%s group_id=%d expected=%s timeout=%.3f",
+            "[WAIT_FOR_FDX] receiver=%s group_id=%d expected=%s timeout=%.3f ms",
             receiver_name,
             group_id,
             expected.hex(),
-            timeout,
+            timeout_ms,
         )
 
         while not self.stop_event.is_set():
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            remaining_ms = deadline_ms - _monotonic_ms()
+            if remaining_ms <= 0:
                 break
 
             try:
-                data = client.request_data(group_id, min(remaining, 0.5))
+                data = client.request_data(group_id, min(remaining_ms, 500))
             except TimeoutError:
                 continue
 
@@ -2467,7 +2502,8 @@ class ControlRunner:
                 group_id,
                 data.hex(),
             )
-            if self.stop_event.wait(min(0.05, max(0, deadline - time.monotonic()))):
+            remaining_ms = max(0, deadline_ms - _monotonic_ms())
+            if self.stop_event.wait(min(50, remaining_ms) / 1000):
                 raise InterruptedError("シナリオが中断されました")
 
         if self.stop_event.is_set():
@@ -2498,27 +2534,27 @@ class ControlRunner:
         description = _fdx_description(endpoint_config, "wait_for_fdx_fields")
         group_id = step["group_id"]
         expected = description.normalize_values(group_id, step["expected"])
-        timeout = step.get("timeout_ms", default_timeout_ms) / 1000
+        timeout_ms = step.get("timeout_ms", default_timeout_ms)
         on_timeout = step.get("on_timeout", "stop")
-        deadline = time.monotonic() + timeout
+        deadline_ms = _monotonic_ms() + timeout_ms
         client = self._fdx_client("receiver", receiver_name)
         data_logger = self.fdx_data_loggers[("receiver", receiver_name)]
 
         logger.info(
-            "[WAIT_FOR_FDX_FIELDS] receiver=%s group_id=%d expected=%s timeout=%.3f",
+            "[WAIT_FOR_FDX_FIELDS] receiver=%s group_id=%d expected=%s timeout=%.3f ms",
             receiver_name,
             group_id,
             expected,
-            timeout,
+            timeout_ms,
         )
 
         while not self.stop_event.is_set():
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            remaining_ms = deadline_ms - _monotonic_ms()
+            if remaining_ms <= 0:
                 break
 
             try:
-                data = client.request_data(group_id, min(remaining, 0.5))
+                data = client.request_data(group_id, min(remaining_ms, 500))
             except TimeoutError:
                 continue
 
@@ -2542,7 +2578,8 @@ class ControlRunner:
                 )
                 return True
 
-            if self.stop_event.wait(min(0.05, max(0, deadline - time.monotonic()))):
+            remaining_ms = max(0, deadline_ms - _monotonic_ms())
+            if self.stop_event.wait(min(50, remaining_ms) / 1000):
                 raise InterruptedError("シナリオが中断されました")
 
         if self.stop_event.is_set():
@@ -2571,26 +2608,26 @@ class ControlRunner:
             )
         group_id = step["group_id"]
         expected = bytes.fromhex(step["data_hex"])
-        timeout = step.get("timeout_ms", default_timeout_ms) / 1000
-        deadline = time.monotonic() + timeout
+        timeout_ms = step.get("timeout_ms", default_timeout_ms)
+        deadline_ms = _monotonic_ms() + timeout_ms
         on_timeout = step.get("on_timeout", "stop")
         client = self._fdx_client("sender", sender_name)
         data_logger = self.fdx_data_loggers[("sender", sender_name)]
 
         logger.info(
-            "[WAIT_FOR_FDX_STREAM] sender=%s group_id=%d expected=%s timeout=%.3f",
+            "[WAIT_FOR_FDX_STREAM] sender=%s group_id=%d expected=%s timeout=%.3f ms",
             sender_name,
             group_id,
             expected.hex(),
-            timeout,
+            timeout_ms,
         )
 
         while not self.stop_event.is_set():
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            remaining_ms = deadline_ms - _monotonic_ms()
+            if remaining_ms <= 0:
                 break
             try:
-                exchanges = client.receive_data(min(remaining, 0.2))
+                exchanges = client.receive_data(min(remaining_ms, 200))
             except TimeoutError:
                 continue
 
@@ -2637,7 +2674,7 @@ class ControlRunner:
 
         step_type = step.get("type")
         step_name = step.get("name")
-        started = time.monotonic()
+        started_ms = _monotonic_ms()
 
         logger.info(
             "STEP START: %d %s name=%r",
@@ -2702,34 +2739,34 @@ class ControlRunner:
                 raise ValueError(f"未対応のステップです: {step_type}")
 
         except Exception as exc:
-            elapsed = time.monotonic() - started
+            elapsed_ms = _monotonic_ms() - started_ms
             if isinstance(exc, InterruptedError):
                 logger.warning(
-                    "STEP INTERRUPTED: %d %s name=%r elapsed=%.3f sec reason=%s",
+                    "STEP INTERRUPTED: %d %s name=%r elapsed=%.3f ms reason=%s",
                     index,
                     step_type,
                     step_name,
-                    elapsed,
+                    elapsed_ms,
                     exc,
                 )
             else:
                 logger.error(
-                    "STEP FAILED: %d %s name=%r elapsed=%.3f sec reason=%s",
+                    "STEP FAILED: %d %s name=%r elapsed=%.3f ms reason=%s",
                     index,
                     step_type,
                     step_name,
-                    elapsed,
+                    elapsed_ms,
                     exc,
                 )
             raise
 
-        elapsed = time.monotonic() - started
+        elapsed_ms = _monotonic_ms() - started_ms
         logger.info(
-            "STEP END: %d %s name=%r status=success elapsed=%.3f sec",
+            "STEP END: %d %s name=%r status=success elapsed=%.3f ms",
             index,
             step_type,
             step_name,
-            elapsed,
+            elapsed_ms,
         )
 
     def execute_scenario(self, scenario):
@@ -2753,7 +2790,7 @@ class ControlRunner:
 
         success_count = 0
         failure_count = 0
-        started = time.monotonic()
+        started_ms = _monotonic_ms()
 
         for index, step in enumerate(steps, start=1):
             if self.stop_event.is_set():
@@ -2781,11 +2818,11 @@ class ControlRunner:
 
         logger.info("========================================")
         logger.info(
-            "SCENARIO END: %s success=%d failure=%d elapsed=%.3f sec",
+            "SCENARIO END: %s success=%d failure=%d elapsed=%.3f ms",
             name,
             success_count,
             failure_count,
-            time.monotonic() - started,
+            _monotonic_ms() - started_ms,
         )
         logger.info("========================================")
 
@@ -2795,7 +2832,7 @@ class ControlRunner:
         """サーバー・複数子プロセスの起動からシナリオ実行・終了処理までを制御する"""
 
         run_started_at = time.time()
-        run_started_monotonic = time.monotonic()
+        run_started_ms = _monotonic_ms()
         tcp_server = None
         server_thread = None
         temp_config_paths = []
@@ -2903,7 +2940,7 @@ class ControlRunner:
 
             if self.receiver_processes:
                 # receiver.pyの起動猶予
-                time.sleep(1)
+                time.sleep(1000 / 1000)
 
                 for name, proc in self.receiver_processes.items():
                     if proc.poll() is not None:
@@ -2936,7 +2973,7 @@ class ControlRunner:
                 tcp_server.server_close()
 
             if server_thread is not None:
-                server_thread.join(timeout=2)
+                server_thread.join(timeout=2000 / 1000)
 
             for temp_path in temp_config_paths:
                 try:
@@ -2944,16 +2981,16 @@ class ControlRunner:
                 except OSError:
                     pass
 
-            elapsed = time.monotonic() - run_started_monotonic
+            elapsed_ms = _monotonic_ms() - run_started_ms
             if exit_code == 0:
                 run_status = "completed"
                 exit_reason = "all scenario steps completed"
 
             logger.info(
-                "RUN SUMMARY: status=%s exit_code=%d elapsed=%.3f sec reason=%s",
+                "RUN SUMMARY: status=%s exit_code=%d elapsed=%.3f ms reason=%s",
                 run_status,
                 exit_code,
-                elapsed,
+                elapsed_ms,
                 exit_reason,
             )
             logger.info("Control stopped")

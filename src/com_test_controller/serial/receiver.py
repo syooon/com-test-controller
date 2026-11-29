@@ -5,11 +5,16 @@ import signal
 import socket
 import sys
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 import serial
-from com_test_controller.config_utils import read_json_object, resolve_path as _resolve_path
+from com_test_controller.config_utils import (
+    read_json_object,
+    resolve_log_paths,
+    resolve_path as _resolve_path,
+)
 from com_test_controller.serial.line_endings import (
     DEFAULT_LINE_ENDING,
     extract_complete_lines,
@@ -30,7 +35,6 @@ from com_test_controller.validation import (
 # 設定
 # ============================================================
 
-SCRIPT_DIR = Path(__file__).resolve().parent
 REQUIRED_CONFIG_KEYS = frozenset(
     {
         "name",
@@ -54,24 +58,54 @@ class ReceiverConfig:
     base_dir: Path
     port: str
     baudrate: int
-    timeout: float
+    timeout_ms: float
     log_dir: Path
     log_file: Path
     control_host: str
     control_port: int
-    notify_timeout: float
+    notify_timeout_ms: float
     line_ending: str
 
 
-def load_config(config_path=None):
+def _build_receiver_config(
+    raw: Mapping[str, object],
+    *,
+    base_dir: Path,
+    log_dir: Path,
+    log_file: Path,
+) -> ReceiverConfig:
+    return ReceiverConfig(
+        name=_require_str(raw["name"], "name", allow_empty=False),
+        base_dir=base_dir,
+        port=_require_str(raw["port"], "port", allow_empty=False),
+        baudrate=_require_int(raw["baudrate"], "baudrate", min_value=1),
+        timeout_ms=_require_number(
+            raw["timeout_ms"], "timeout_ms", allow_zero=True
+        ),
+        log_dir=log_dir,
+        log_file=log_file,
+        control_host=_require_str(
+            raw["control_host"], "control_host", allow_empty=False
+        ),
+        control_port=_require_int(
+            raw["control_port"], "control_port", min_value=1, max_value=65535
+        ),
+        notify_timeout_ms=_require_number(
+            raw["notify_timeout_ms"], "notify_timeout_ms", allow_zero=False
+        ),
+        line_ending=_require_line_ending(
+            raw.get("line_ending", DEFAULT_LINE_ENDING)
+        ),
+    )
+
+
+def load_config(config_path: str | Path | None = None) -> ReceiverConfig:
     """JSON設定ファイルを読み込み、ReceiverConfigを構築する。"""
     if config_path is None:
         raise ValueError("receiver設定ファイルのパスが指定されていません")
 
-    raw, _target_path, anchor_dir = read_json_object(
+    raw, _, anchor_dir = read_json_object(
         config_path,
-        Path(config_path),
-        SCRIPT_DIR,
         explicit=True,
     )
     missing_keys = REQUIRED_CONFIG_KEYS - set(raw)
@@ -85,45 +119,24 @@ def load_config(config_path=None):
     base_dir = _resolve_path(raw_base_dir, anchor_dir)
 
     log_dir_raw = _require_str(raw["log_dir"], "log_dir", allow_empty=False)
-    log_dir = _resolve_path(log_dir_raw, base_dir)
-
     log_file_raw = _require_str(raw["log_file"], "log_file", allow_empty=False)
-    log_file = _resolve_path(log_file_raw, log_dir)
+    log_dir, log_file = resolve_log_paths(log_dir_raw, log_file_raw, base_dir)
 
-    return ReceiverConfig(
-        name=_require_str(raw["name"], "name", allow_empty=False),
+    return _build_receiver_config(
+        raw,
         base_dir=base_dir,
-        port=_require_str(raw["port"], "port", allow_empty=False),
-        baudrate=_require_int(raw["baudrate"], "baudrate", min_value=1),
-        timeout=_require_number(
-            raw["timeout_ms"], "timeout_ms", allow_zero=True
-        ) / 1000,
         log_dir=log_dir,
         log_file=log_file,
-        control_host=_require_str(
-            raw["control_host"], "control_host", allow_empty=False
-        ),
-        control_port=_require_int(
-            raw["control_port"], "control_port", min_value=1, max_value=65535
-        ),
-        notify_timeout=_require_number(
-            raw["notify_timeout_ms"], "notify_timeout_ms", allow_zero=False
-        ) / 1000,
-        line_ending=_require_line_ending(
-            raw.get("line_ending", DEFAULT_LINE_ENDING)
-        ),
     )
 
 
-def load_normalized_config(config_path):
+def load_normalized_config(config_path: str | Path | None) -> ReceiverConfig:
     """controller.pyが正規化済みの設定を読み込む。既定値の再適用は行わない。"""
     if config_path is None:
         raise ValueError("正規化済みreceiver設定のパスが指定されていません")
 
-    raw, _target_path, _anchor_dir = read_json_object(
+    raw, _, _ = read_json_object(
         config_path,
-        Path(config_path),
-        SCRIPT_DIR,
         explicit=True,
     )
     missing_keys = REQUIRED_CONFIG_KEYS - set(raw)
@@ -145,28 +158,11 @@ def load_normalized_config(config_path):
     if not log_dir.is_absolute() or not log_file.is_absolute():
         raise ValueError("正規化済みlog_dirとlog_fileは絶対パスにしてください")
 
-    return ReceiverConfig(
-        name=_require_str(raw["name"], "name", allow_empty=False),
+    return _build_receiver_config(
+        raw,
         base_dir=base_dir,
-        port=_require_str(raw["port"], "port", allow_empty=False),
-        baudrate=_require_int(raw["baudrate"], "baudrate", min_value=1),
-        timeout=_require_number(
-            raw["timeout_ms"], "timeout_ms", allow_zero=True
-        ) / 1000,
         log_dir=log_dir,
         log_file=log_file,
-        control_host=_require_str(
-            raw["control_host"], "control_host", allow_empty=False
-        ),
-        control_port=_require_int(
-            raw["control_port"], "control_port", min_value=1, max_value=65535
-        ),
-        notify_timeout=_require_number(
-            raw["notify_timeout_ms"], "notify_timeout_ms", allow_zero=False
-        ) / 1000,
-        line_ending=_require_line_ending(
-            raw.get("line_ending", DEFAULT_LINE_ENDING)
-        ),
     )
 
 
@@ -215,12 +211,19 @@ class ControlNotifier:
         {"name": "<receiver名>", "hex": "..."}\n
     """
 
-    def __init__(self, host, port, err_logger, name="default", timeout=3.0):
+    def __init__(
+        self,
+        host,
+        port,
+        err_logger,
+        name="default",
+        timeout_ms: float = 3000,
+    ):
         self.host = host
         self.port = port
         self.err_logger = err_logger
         self.name = name
-        self.timeout = timeout
+        self.timeout_ms = timeout_ms
         self._sock = None
 
     def close(self):
@@ -243,7 +246,7 @@ class ControlNotifier:
                 if self._sock is None:
                     sock = socket.create_connection(
                         (self.host, self.port),
-                        timeout=self.timeout,
+                        timeout=self.timeout_ms / 1000,
                     )
                     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     self._sock = sock
@@ -365,7 +368,7 @@ def main(port=None, baudrate=None, config_path=None, normalized_config=False):
         config.control_port,
         err_logger,
         name=config.name,
-        timeout=config.notify_timeout,
+        timeout_ms=config.notify_timeout_ms,
     )
 
     def _request_stop(signum, frame):
@@ -378,7 +381,7 @@ def main(port=None, baudrate=None, config_path=None, normalized_config=False):
         with serial.Serial(
             port=target_port,
             baudrate=target_baudrate,
-            timeout=config.timeout,
+            timeout=config.timeout_ms / 1000,
         ) as ser:
             receive_loop(
                 ser,

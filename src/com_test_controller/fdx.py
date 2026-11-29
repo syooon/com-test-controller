@@ -667,8 +667,8 @@ class FdxClient:
             raise OSError(f"FDX datagram sent partially: {sent}/{len(packet)} bytes")
         return sent
 
-    def request_data(self, group_id, timeout):
-        self._socket.settimeout(timeout)
+    def request_data(self, group_id, timeout_ms):
+        self._socket.settimeout(timeout_ms / 1000)
         self.send_command("data_request", group_id=group_id)
         try:
             while True:
@@ -684,8 +684,8 @@ class FdxClient:
                 f"FDX DataRequest timed out for group {group_id}"
             ) from exc
 
-    def request_status(self, timeout):
-        self._socket.settimeout(timeout)
+    def request_status(self, timeout_ms):
+        self._socket.settimeout(timeout_ms / 1000)
         self.send_command("status_request")
         try:
             while True:
@@ -699,8 +699,8 @@ class FdxClient:
         except socket.timeout as exc:
             raise TimeoutError("FDX StatusRequest timed out") from exc
 
-    def receive_data(self, timeout):
-        self._socket.settimeout(timeout)
+    def receive_data(self, timeout_ms):
+        self._socket.settimeout(timeout_ms / 1000)
         try:
             response = self._receive_datagram()
             exchanges = parse_datagram(
@@ -717,10 +717,10 @@ class FdxClient:
         function_id,
         request_id,
         data,
-        timeout,
+        timeout_ms,
         one_way=False,
     ):
-        self._socket.settimeout(timeout)
+        self._socket.settimeout(timeout_ms / 1000)
         self.send_command(
             "function_call",
             function_id=function_id,

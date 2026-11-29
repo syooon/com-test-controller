@@ -2,6 +2,7 @@ import socket
 import struct
 import threading
 import unittest
+from unittest.mock import Mock
 
 from com_test_controller.fdx import (
     FDX_SIGNATURE,
@@ -24,6 +25,19 @@ from com_test_controller.fdx import (
 
 
 class FdxPacketTests(unittest.TestCase):
+    def test_request_data_converts_milliseconds_at_socket_boundary(self):
+        client = FdxClient.__new__(FdxClient)
+        client._socket = Mock()
+        client._transport = "udp"
+        client._address_family = "ipv4"
+        client.send_command = Mock()
+        client._receive_datagram = Mock(side_effect=socket.timeout)
+
+        with self.assertRaises(TimeoutError):
+            client.request_data(1, 250)
+
+        client._socket.settimeout.assert_called_once_with(0.25)
+
     def test_build_and_parse_data_exchange(self):
         packet = build_data_exchange(2, b"\x10\x20\xff", sequence_number=7)
 
@@ -185,7 +199,7 @@ class FdxPacketTests(unittest.TestCase):
             address_family="ipv6",
         )
         try:
-            self.assertEqual(client.request_data(4, 0.5), b"\x12\x34")
+            self.assertEqual(client.request_data(4, 500), b"\x12\x34")
         finally:
             client.close()
             server.close()
@@ -246,7 +260,7 @@ class FdxPacketTests(unittest.TestCase):
         thread.start()
         client = FdxClient("127.0.0.1", server.getsockname()[1])
         try:
-            self.assertEqual(client.request_data(3, 0.5), b"\x99\x88")
+            self.assertEqual(client.request_data(3, 500), b"\x99\x88")
         finally:
             client.close()
             server.close()
@@ -301,7 +315,7 @@ class FdxPacketTests(unittest.TestCase):
             byte_order="big",
         )
         try:
-            self.assertEqual(client.request_data(3, 0.5), b"\x99\x88")
+            self.assertEqual(client.request_data(3, 500), b"\x99\x88")
         finally:
             client.close()
             thread.join(timeout=1)
@@ -339,7 +353,7 @@ class FdxPacketTests(unittest.TestCase):
                 function_id=1,
                 request_id=17,
                 data=b"\x01\x00\x00\x00\x02\x00\x00\x00",
-                timeout=0.5,
+                timeout_ms=500,
             )
         finally:
             client.close()
@@ -363,7 +377,7 @@ class FdxPacketTests(unittest.TestCase):
         client = FdxClient("127.0.0.1", server.getsockname()[1])
         try:
             with self.assertRaisesRegex(FdxProtocolError, "group ID is invalid"):
-                client.request_data(3, 0.5)
+                client.request_data(3, 500)
         finally:
             client.close()
             server.close()

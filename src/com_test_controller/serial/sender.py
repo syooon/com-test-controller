@@ -8,6 +8,7 @@ import socket
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +16,7 @@ import serial
 from com_test_controller.config_utils import (
     merge_json_config,
     read_json_object,
+    resolve_log_paths,
     resolve_path as _resolve_path,
 )
 from com_test_controller.logging_utils import (
@@ -55,19 +57,57 @@ class SenderConfig:
     base_dir: Path
     serial_port: str
     baudrate: int
-    serial_timeout: float
-    write_timeout: float
+    serial_timeout_ms: float
+    write_timeout_ms: float
     line_ending: str
     tcp_host: str
     tcp_port: int
     tcp_backlog: int
-    tcp_accept_timeout: float
+    tcp_accept_timeout_ms: float
     log_dir: Path
     log_file: Path
     chunk_size: int
 
 
-def load_config(config_path=None, *, explicit=False):
+def _build_sender_config(
+    raw: Mapping[str, object],
+    *,
+    base_dir: Path,
+    log_dir: Path,
+    log_file: Path,
+) -> SenderConfig:
+    return SenderConfig(
+        base_dir=base_dir,
+        serial_port=_require_str(raw["serial_port"], "serial_port"),
+        baudrate=_require_int(raw["baudrate"], "baudrate", min_value=1),
+        serial_timeout_ms=_require_number(
+            raw["serial_timeout_ms"], "serial_timeout_ms", allow_zero=True
+        ),
+        write_timeout_ms=_require_number(
+            raw["write_timeout_ms"], "write_timeout_ms", allow_zero=True
+        ),
+        line_ending=_require_line_ending(raw["line_ending"]),
+        tcp_host=_require_str(raw["tcp_host"], "tcp_host"),
+        tcp_port=_require_int(
+            raw["tcp_port"], "tcp_port", min_value=1, max_value=65535
+        ),
+        tcp_backlog=_require_int(raw["tcp_backlog"], "tcp_backlog", min_value=1),
+        tcp_accept_timeout_ms=_require_number(
+            raw["tcp_accept_timeout_ms"],
+            "tcp_accept_timeout_ms",
+            allow_zero=False,
+        ),
+        log_dir=log_dir,
+        log_file=log_file,
+        chunk_size=_require_int(raw["chunk_size"], "chunk_size", min_value=1),
+    )
+
+
+def load_config(
+    config_path: str | Path | None = None,
+    *,
+    explicit: bool = False,
+) -> SenderConfig:
     """JSON設定ファイルを読み込み、SenderConfigを構築する。"""
     if config_path is None:
         raise ValueError("sender設定ファイルのパスが指定されていません")
@@ -82,48 +122,27 @@ def load_config(config_path=None, *, explicit=False):
     if raw_base_dir is None or raw_base_dir == "":
         base_dir = anchor_dir
     else:
-        _require_str(raw_base_dir, "base_dir")
-        base_dir = _resolve_path(raw_base_dir, anchor_dir)
+        base_dir_raw = _require_str(raw_base_dir, "base_dir")
+        base_dir = _resolve_path(base_dir_raw, anchor_dir)
 
     log_dir_raw = _require_str(merged["log_dir"], "log_dir")
-    log_dir = _resolve_path(log_dir_raw, base_dir)
-
     log_file_raw = _require_str(merged["log_file"], "log_file")
-    log_file = _resolve_path(log_file_raw, log_dir)
+    log_dir, log_file = resolve_log_paths(log_dir_raw, log_file_raw, base_dir)
 
-    return SenderConfig(
+    return _build_sender_config(
+        merged,
         base_dir=base_dir,
-        serial_port=_require_str(merged["serial_port"], "serial_port"),
-        baudrate=_require_int(merged["baudrate"], "baudrate", min_value=1),
-        serial_timeout=_require_number(
-            merged["serial_timeout_ms"], "serial_timeout_ms", allow_zero=True
-        ) / 1000,
-        write_timeout=_require_number(
-            merged["write_timeout_ms"], "write_timeout_ms", allow_zero=True
-        ) / 1000,
-        line_ending=_require_line_ending(merged["line_ending"]),
-        tcp_host=_require_str(merged["tcp_host"], "tcp_host"),
-        tcp_port=_require_int(
-            merged["tcp_port"], "tcp_port", min_value=1, max_value=65535
-        ),
-        tcp_backlog=_require_int(merged["tcp_backlog"], "tcp_backlog", min_value=1),
-        tcp_accept_timeout=_require_number(
-            merged["tcp_accept_timeout_ms"],
-            "tcp_accept_timeout_ms",
-            allow_zero=False,
-        ) / 1000,
         log_dir=log_dir,
         log_file=log_file,
-        chunk_size=_require_int(merged["chunk_size"], "chunk_size", min_value=1),
     )
 
 
-def load_normalized_config(config_path):
+def load_normalized_config(config_path: str | Path | None) -> SenderConfig:
     """controller.pyが正規化済みの設定を読み込む。既定値の再適用は行わない。"""
     if config_path is None:
         raise ValueError("正規化済みsender設定のパスが指定されていません")
 
-    raw, _target_path, _anchor_dir = read_json_object(
+    raw, _, _ = read_json_object(
         config_path,
         explicit=True,
     )
@@ -138,36 +157,17 @@ def load_normalized_config(config_path):
             f"正規化済みsender設定に未対応のキーがあります: {sorted(unknown_keys)}"
         )
 
-    base_dir = Path(raw["base_dir"])
-    log_dir = Path(raw["log_dir"])
-    log_file = Path(raw["log_file"])
+    base_dir = Path(_require_str(raw["base_dir"], "base_dir"))
+    log_dir = Path(_require_str(raw["log_dir"], "log_dir"))
+    log_file = Path(_require_str(raw["log_file"], "log_file"))
     if not base_dir.is_absolute():
         raise ValueError("正規化済みbase_dirは絶対パスにしてください")
 
-    return SenderConfig(
+    return _build_sender_config(
+        raw,
         base_dir=base_dir,
-        serial_port=_require_str(raw["serial_port"], "serial_port"),
-        baudrate=_require_int(raw["baudrate"], "baudrate", min_value=1),
-        serial_timeout=_require_number(
-            raw["serial_timeout_ms"], "serial_timeout_ms", allow_zero=True
-        ) / 1000,
-        write_timeout=_require_number(
-            raw["write_timeout_ms"], "write_timeout_ms", allow_zero=True
-        ) / 1000,
-        line_ending=_require_line_ending(raw["line_ending"]),
-        tcp_host=_require_str(raw["tcp_host"], "tcp_host"),
-        tcp_port=_require_int(
-            raw["tcp_port"], "tcp_port", min_value=1, max_value=65535
-        ),
-        tcp_backlog=_require_int(raw["tcp_backlog"], "tcp_backlog", min_value=1),
-        tcp_accept_timeout=_require_number(
-            raw["tcp_accept_timeout_ms"],
-            "tcp_accept_timeout_ms",
-            allow_zero=False,
-        ) / 1000,
         log_dir=log_dir,
         log_file=log_file,
-        chunk_size=_require_int(raw["chunk_size"], "chunk_size", min_value=1),
     )
 
 
@@ -219,8 +219,8 @@ def open_serial(config, logger):
     ser = serial.Serial(
         port=config.serial_port,
         baudrate=config.baudrate,
-        timeout=config.serial_timeout,
-        write_timeout=config.write_timeout,
+        timeout=config.serial_timeout_ms / 1000,
+        write_timeout=config.write_timeout_ms / 1000,
     )
 
     logger.info(
@@ -638,7 +638,7 @@ class SenderApp:
         try:
             server.bind((self.config.tcp_host, self.config.tcp_port))
             server.listen(self.config.tcp_backlog)
-            server.settimeout(self.config.tcp_accept_timeout)
+            server.settimeout(self.config.tcp_accept_timeout_ms / 1000)
 
             self.logger.info(
                 "TCP server started: %s:%d",
@@ -691,7 +691,7 @@ class SenderApp:
                     self.config.tcp_port,
                 )
 
-                while not self.stop_event.wait(0.5):
+                while not self.stop_event.wait(500 / 1000):
                     if not tcp_thread.is_alive():
                         self.logger.error("TCP server thread stopped unexpectedly")
                         exit_code = 1
@@ -744,7 +744,9 @@ class SenderApp:
         finally:
             self.stop_event.set()
 
-            tcp_thread.join(timeout=self.config.tcp_accept_timeout + 1.0)
+            tcp_thread.join(
+                timeout=self.config.tcp_accept_timeout_ms / 1000 + 1000 / 1000
+            )
 
             with self.serial_lock:
                 if self.ser.is_open:

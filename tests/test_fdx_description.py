@@ -6,116 +6,129 @@ from pathlib import Path
 from com_test_controller.fdx_description import FdxDescription, load_fdx_description
 
 
-ROOT = Path(__file__).resolve().parents[1]
-SAMPLE_DESCRIPTION = ROOT / "FDX" / "FDXDescription_Easy.xml"
+FIXTURE_DESCRIPTION = (
+    Path(__file__).resolve().parent / "fixtures" / "fdx-description-test.xml"
+)
 
 
 class FdxDescriptionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.description = load_fdx_description(SAMPLE_DESCRIPTION)
+        cls.description = load_fdx_description(FIXTURE_DESCRIPTION)
 
-    def test_encodes_and_decodes_named_system_variable_group(self):
+    def test_reads_group_and_field_metadata(self):
+        group = self.description.get_group(101)
+
+        self.assertEqual(group.identifier, "TestInputGroup")
+        self.assertEqual(group.size, 8)
+        self.assertEqual(
+            [field.identifier for field in group.fields],
+            ["InputCount", "InputEnabled", "InputKind", "InputToken"],
+        )
+
+    def test_encodes_and_decodes_named_scalar_fields(self):
         values = {
-            "VarEngineSpeedEntry": 1000,
-            "VarEngineStateSwitch": 1,
-            "SigFlashLight": 0,
-            "SigHeadLight": 1,
+            "InputCount": -321,
+            "InputEnabled": 1,
+            "InputKind": 3,
+            "InputToken": 305419896,
         }
 
-        payload = self.description.encode_group(2, values)
+        payload = self.description.encode_group(101, values)
 
-        self.assertEqual(payload, bytes.fromhex("e803010001000000"))
-        self.assertEqual(self.description.decode_group(2, payload), values)
+        self.assertEqual(payload, bytes.fromhex("bffe010378563412"))
+        self.assertEqual(self.description.decode_group(101, payload), values)
 
-    def test_encodes_frame_access_bytearrays_with_size_prefix_and_padding(self):
+    def test_encodes_bytearrays_with_size_prefix_and_padding(self):
         values = {
-            "EngineStateFrame": "6109",
-            "LightStateFrame": "05",
+            "PayloadAlpha": "a1b2",
+            "PayloadBeta": "c3",
         }
 
-        payload = self.description.encode_group(3, values)
+        payload = self.description.encode_group(201, values)
 
         self.assertEqual(
             payload,
-            bytes.fromhex("02000000610900000100000005000000"),
+            bytes.fromhex("02000000a1b2000001000000c3000000"),
         )
         self.assertEqual(
-            self.description.decode_group(3, payload),
+            self.description.decode_group(201, payload),
             values,
         )
 
     def test_big_endian_uses_protocol_byte_order_for_values_and_array_sizes(self):
         values = {
-            "EngineStateFrame": "6109",
-            "LightStateFrame": "05",
+            "PayloadAlpha": "a1b2",
+            "PayloadBeta": "c3",
         }
 
-        payload = self.description.encode_group(3, values, "big")
+        payload = self.description.encode_group(201, values, "big")
 
         self.assertEqual(
             payload,
-            bytes.fromhex("00000002610900000000000105000000"),
+            bytes.fromhex("00000002a1b2000000000001c3000000"),
         )
-        self.assertEqual(self.description.decode_group(3, payload, "big"), values)
+        self.assertEqual(self.description.decode_group(201, payload, "big"), values)
 
     def test_rejects_missing_unknown_and_out_of_range_fields(self):
         with self.assertRaisesRegex(ValueError, "requires fields"):
             self.description.encode_group(
-                2,
+                101,
                 {
-                    "VarEngineSpeedEntry": 1000,
-                    "VarEngineStateSwitch": 1,
-                    "SigFlashLight": 0,
+                    "InputCount": 321,
+                    "InputEnabled": 1,
+                    "InputKind": 3,
                 },
             )
 
         with self.assertRaisesRegex(ValueError, "no fields"):
             self.description.encode_group(
-                2,
+                101,
                 {
-                    "VarEngineSpeedEntry": 1000,
-                    "VarEngineStateSwitch": 1,
-                    "SigFlashLight": 0,
-                    "SigHeadLight": 0,
+                    "InputCount": 321,
+                    "InputEnabled": 1,
+                    "InputKind": 3,
+                    "InputToken": 305419896,
                     "other": 1,
                 },
             )
 
         with self.assertRaisesRegex(ValueError, "out of range"):
             self.description.encode_group(
-                2,
+                101,
                 {
-                    "VarEngineSpeedEntry": 40000,
-                    "VarEngineStateSwitch": 1,
-                    "SigFlashLight": 0,
-                    "SigHeadLight": 0,
+                    "InputCount": 40000,
+                    "InputEnabled": 1,
+                    "InputKind": 3,
+                    "InputToken": 305419896,
                 },
             )
 
     def test_rejects_malformed_bytearray_and_wrong_payload_size(self):
         with self.assertRaisesRegex(ValueError, "exceeds"):
             self.description.encode_group(
-                3,
+                201,
                 {
-                    "EngineStateFrame": "010203",
-                    "LightStateFrame": "05",
+                    "PayloadAlpha": "0102030405",
+                    "PayloadBeta": "c3",
                 },
             )
 
-        malformed = bytearray(self.description.encode_group(
-            3,
-            {
-                "EngineStateFrame": "6109",
-                "LightStateFrame": "05",
-            },
-        ))
-        struct.pack_into("<I", malformed, 0, 3)
+        malformed = bytearray(
+            self.description.encode_group(
+                201,
+                {
+                    "PayloadAlpha": "a1b2",
+                    "PayloadBeta": "c3",
+                },
+            )
+        )
+        struct.pack_into("<I", malformed, 0, 5)
         with self.assertRaisesRegex(ValueError, "length exceeds"):
-            self.description.decode_group(3, bytes(malformed))
+            self.description.decode_group(201, bytes(malformed))
 
         with self.assertRaisesRegex(ValueError, "requires exactly"):
-            self.description.decode_group(1, b"\x00")
+            self.description.decode_group(102, b"\x00")
 
     def test_rejects_malformed_description_xml(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -130,6 +143,12 @@ class FdxDescriptionTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "no datagroups"):
                 FdxDescription.from_file(path)
+
+    def test_missing_description_file_raises_file_not_found_error(self):
+        missing_path = FIXTURE_DESCRIPTION.parent / "missing-description.xml"
+
+        with self.assertRaisesRegex(FileNotFoundError, str(missing_path)):
+            FdxDescription.from_file(missing_path)
 
 
 if __name__ == "__main__":

@@ -20,16 +20,18 @@ from com_test_controller.fdx import (
     max_fdx_data_size,
 )
 
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+FIXTURE_DESCRIPTION = FIXTURES_DIR / "fdx-description-test.xml"
+
 
 class FdxControllerTests(unittest.TestCase):
-    def test_vector_easy_sample_config_and_scenario_validate(self):
-        project_root = Path(__file__).resolve().parents[1]
+    def test_fixture_config_resolves_relative_description_and_scenario_validates(self):
         config = load_config(
-            project_root / "configs" / "fdx-easy.json",
+            FIXTURES_DIR / "fdx-controller-config.json",
             explicit=True,
         )
         scenario = json.loads(
-            (project_root / "scenarios" / "fdx-easy.json").read_text(
+            (FIXTURES_DIR / "fdx-controller-scenario.json").read_text(
                 encoding="utf-8"
             )
         )
@@ -37,13 +39,16 @@ class FdxControllerTests(unittest.TestCase):
         validate_scenario(
             scenario,
             config,
-            scenario_dir=project_root / "scenarios",
+            scenario_dir=FIXTURES_DIR,
         )
 
-        self.assertEqual(config.senders["canoe"]["fdx_address_family"], "ipv6")
         self.assertEqual(
-            config.senders["canoe"]["fdx_description"],
-            str(project_root / "FDX" / "FDXDescription_Easy.xml"),
+            config.senders["test_sender"]["fdx_description"],
+            str(FIXTURE_DESCRIPTION),
+        )
+        self.assertEqual(
+            config.receivers["test_receiver"]["fdx_description"],
+            str(FIXTURE_DESCRIPTION),
         )
 
     def test_scenario_sends_and_requests_fdx_data(self):
@@ -386,8 +391,8 @@ class FdxControllerTests(unittest.TestCase):
         server.settimeout(2)
         server_port = server.getsockname()[1]
         server_error = []
-        expected_write = bytes.fromhex("b004010000000000")
-        read_data = struct.pack("<hBBBBBB", 1200, 1, 0, 0, 0, 0, 0)
+        expected_write = bytes.fromhex("4101010378563412")
+        read_data = struct.pack("<hBBI", 321, 1, 2, 0x10203040)
 
         def serve():
             try:
@@ -395,17 +400,17 @@ class FdxControllerTests(unittest.TestCase):
                 self.assertEqual(struct.unpack_from("<H", write_packet, 10)[0], 1)
                 self.assertEqual(
                     struct.unpack_from("<HHHH", write_packet, 16),
-                    (16, 5, 2, 8),
+                    (16, 5, 101, 8),
                 )
                 self.assertEqual(write_packet[24:], expected_write)
 
                 request_packet, peer = server.recvfrom(65535)
                 self.assertEqual(
                     request_packet[16:],
-                    struct.pack("<HHH", 6, 6, 1),
+                    struct.pack("<HHH", 6, 6, 102),
                 )
                 server.sendto(
-                    build_data_exchange(1, read_data, sequence_number=2),
+                    build_data_exchange(102, read_data, sequence_number=2),
                     peer,
                 )
             except Exception as exc:
@@ -415,12 +420,6 @@ class FdxControllerTests(unittest.TestCase):
 
         server_thread = threading.Thread(target=serve)
         server_thread.start()
-        description_path = (
-            Path(__file__).resolve().parents[1]
-            / "FDX"
-            / "FDXDescription_Easy.xml"
-        )
-
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             config_path = root / "config.json"
@@ -433,7 +432,7 @@ class FdxControllerTests(unittest.TestCase):
                         "transport": "fdx",
                         "fdx_host": "127.0.0.1",
                         "fdx_port": server_port,
-                        "fdx_description": str(description_path),
+                        "fdx_description": str(FIXTURE_DESCRIPTION),
                         "base_dir": ".",
                         "log_dir": "logs",
                         "log_file": "canoe_tx.log",
@@ -445,7 +444,7 @@ class FdxControllerTests(unittest.TestCase):
                         "transport": "fdx",
                         "fdx_host": "127.0.0.1",
                         "fdx_port": server_port,
-                        "fdx_description": str(description_path),
+                        "fdx_description": str(FIXTURE_DESCRIPTION),
                         "base_dir": ".",
                         "log_dir": "logs",
                         "log_file": "canoe_rx.log",
@@ -458,21 +457,21 @@ class FdxControllerTests(unittest.TestCase):
                     {
                         "type": "send_fdx_fields",
                         "sender": "canoe",
-                        "group_id": 2,
+                        "group_id": 101,
                         "values": {
-                            "VarEngineSpeedEntry": 1200,
-                            "VarEngineStateSwitch": 1,
-                            "SigFlashLight": 0,
-                            "SigHeadLight": 0,
+                            "InputCount": 321,
+                            "InputEnabled": 1,
+                            "InputKind": 3,
+                            "InputToken": 305419896,
                         },
                     },
                     {
                         "type": "wait_for_fdx_fields",
                         "receiver": "canoe",
-                        "group_id": 1,
+                        "group_id": 102,
                         "expected": {
-                            "SigEngineSpeed": 1200,
-                            "SigOnOff": 1,
+                            "OutputCount": 321,
+                            "OutputEnabled": 1,
                         },
                     },
                 ],

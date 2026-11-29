@@ -215,24 +215,6 @@ FDX receiverでは`fdx_host`と`fdx_port`が必須です。Serial専用キーと
 - `on_timeout`: `stop`または`continue`。既定値は`stop`。
 - `send_fdx` / `wait_for_fdx`の`group_id`は0–65535、`data_hex`は16進数で表す生バイト列です。FDX Descriptionを使う場合は`send_fdx_fields` / `wait_for_fdx_fields`を使い、field IDを指定できます。
 
-Vector EasyFDXサンプルのgroup 2でシステム変数を更新し、group 1で信号応答を確認する例です。サンプルのgroup 3 frame accessも含む実行可能シナリオは`scenarios/fdx-easy.json`、対応設定は`configs/fdx-easy.json`です。
-
-```json
-{
-  "type": "send_fdx_fields",
-  "sender": "canoe",
-  "group_id": 2,
-  "values": {
-    "VarEngineSpeedEntry": 1200,
-    "VarEngineStateSwitch": 1,
-    "SigFlashLight": 0,
-    "SigHeadLight": 0
-  }
-}
-```
-
-シナリオ内ではgroup 1の`SigEngineSpeed`と`SigOnOff`を照合し、group 3の`EngineStateFrame` / `LightStateFrame`もbytearrayで送信します。サンプルプロジェクトの定義に従い、group 2への書込みでCANoe system variableを更新し、group 1から応答されたsignals / sysvarsを読み取ります。
-
 複数のSerial receiverをまとめて待つ場合は、次のように指定します。receiverごとの受信データは個別のキューに保持され、すべての条件を同じタイムアウト期限で照合します。
 
 ```json
@@ -318,12 +300,6 @@ FDXはCANoeの[FDX Protocol Manual](https://help.vector.com/CANoe/19.3/ja/Help/C
 `send_fdx`はDataExchange（`0x0005`）を送信し、`wait_for_fdx`はDataRequest（`0x0006`）を送って指定group IDのDataExchange応答を照合します。`send_fdx_commands`はDataExchangeとDataRequestなど複数のコマンドを1データグラムに含められます。`call_fdx_function`はFunctionCall（`0x000C`）のrequest IDに対応する応答を待ち、FunctionCallError、DataError、SequenceNumberErrorはエラーコードや期待番号とともに報告します。Key（`0x0003`）、FreeRunningRequest / Cancel（`0x0008` / `0x0009`）、StatusRequest / Status（`0x000A` / `0x0004`）、IncrementTime（`0x0011`）も扱います。FreeRunningデータは`wait_for_fdx_stream`で要求コマンドなしに受信します。
 
 UDP/IPv4とUDP/IPv6の最大payload長はそれぞれ65,507 bytes、65,527 bytes、TCPの最大FDX datagram長は65,535 bytesです。このためDataExchangeデータの最大サイズはUDP/IPv4で65,483 bytes、UDP/IPv6で65,503 bytes、TCPで65,511 bytesです。設定されたtransportとIP familyに応じて実行前に検証します。
-
-Vector EasyFDXプロジェクトの`venvironment.yaml`はUDP/IPv6、port 2801、`FDXDescription_Easy.xml`を指定しています。対応するサンプル設定は`::1:2801`と同XMLを使うため、CANoeで`FDX/EasyFDX.cfg`を開いてFDXを有効にした環境で、次のように実行します。
-
-```bash
-uv run com-test-controller --config configs/fdx-easy.json --scenario scenarios/fdx-easy.json
-```
 
 ## 6. 起動・終了フロー
 

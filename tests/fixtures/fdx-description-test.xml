@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<canoefdxdescription version="1.0">
+  <datagroup groupID="101" size="8">
+    <identifier>TestInputGroup</identifier>
+    <item type="int16" size="2" offset="0">
+      <identifier>InputCount</identifier>
+    </item>
+    <item type="uint8" size="1" offset="2">
+      <identifier>InputEnabled</identifier>
+    </item>
+    <item type="uint8" size="1" offset="3">
+      <identifier>InputKind</identifier>
+    </item>
+    <item type="uint32" size="4" offset="4">
+      <identifier>InputToken</identifier>
+    </item>
+  </datagroup>
+  <datagroup groupID="102" size="8">
+    <identifier>TestOutputGroup</identifier>
+    <item type="int16" size="2" offset="0">
+      <identifier>OutputCount</identifier>
+    </item>
+    <item type="uint8" size="1" offset="2">
+      <identifier>OutputEnabled</identifier>
+    </item>
+    <item type="uint8" size="1" offset="3">
+      <identifier>OutputStatus</identifier>
+    </item>
+    <item type="uint32" size="4" offset="4">
+      <identifier>OutputToken</identifier>
+    </item>
+  </datagroup>
+  <datagroup groupID="201" size="16">
+    <identifier>TestPayloadGroup</identifier>
+    <item type="bytearray" size="8" offset="0">
+      <identifier>PayloadAlpha</identifier>
+    </item>
+    <item type="bytearray" size="8" offset="8">
+      <identifier>PayloadBeta</identifier>
+    </item>
+  </datagroup>
+</canoefdxdescription>

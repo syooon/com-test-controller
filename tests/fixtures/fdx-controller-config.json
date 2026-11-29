@@ -1,0 +1,30 @@
+{
+  "control": {
+    "base_dir": ".",
+    "log_dir": "logs"
+  },
+  "senders": [
+    {
+      "name": "test_sender",
+      "transport": "fdx",
+      "fdx_host": "127.0.0.1",
+      "fdx_port": 2801,
+      "fdx_description": "fdx-description-test.xml",
+      "base_dir": ".",
+      "log_dir": "logs",
+      "log_file": "test_sender.log"
+    }
+  ],
+  "receivers": [
+    {
+      "name": "test_receiver",
+      "transport": "fdx",
+      "fdx_host": "127.0.0.1",
+      "fdx_port": 2801,
+      "fdx_description": "fdx-description-test.xml",
+      "base_dir": ".",
+      "log_dir": "logs",
+      "log_file": "test_receiver.log"
+    }
+  ]
+}

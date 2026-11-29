@@ -1,0 +1,28 @@
+{
+  "name": "Synthetic FDX field validation",
+  "settings": {
+    "default_timeout_ms": 1000
+  },
+  "steps": [
+    {
+      "type": "send_fdx_fields",
+      "sender": "test_sender",
+      "group_id": 101,
+      "values": {
+        "InputCount": 321,
+        "InputEnabled": 1,
+        "InputKind": 3,
+        "InputToken": 305419896
+      }
+    },
+    {
+      "type": "wait_for_fdx_fields",
+      "receiver": "test_receiver",
+      "group_id": 102,
+      "expected": {
+        "OutputCount": 321,
+        "OutputEnabled": 1
+      }
+    }
+  ]
+}

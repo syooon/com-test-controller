@@ -33,7 +33,7 @@ from com_test_controller.validation import (
 # ============================================================
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-DEFAULT_CONFIG_FILE = SCRIPT_DIR / "sender_config.json"
+DEFAULT_CONFIG_FILE = SCRIPT_DIR.parents[2] / "configs" / "sender_config.json"
 
 DEFAULT_CONFIG = {
     "base_dir": None,
@@ -813,7 +813,7 @@ def cli_main():
         "--config",
         type=Path,
         default=None,
-        help="JSON configuration file (default: sender_config.json)",
+        help="JSON configuration file (default: configs/sender_config.json)",
     )
     parser.add_argument(
         "--normalized-config",

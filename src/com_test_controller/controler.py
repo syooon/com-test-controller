@@ -37,7 +37,7 @@ from com_test_controller.validation import (
 # ============================================================
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-DEFAULT_CONFIG_FILE = SCRIPT_DIR / "config.json"
+DEFAULT_CONFIG_FILE = SCRIPT_DIR.parents[1] / "configs" / "config.json"
 
 DEFAULT_CONTROL_CONFIG = {
     "base_dir": None,
@@ -2095,14 +2095,14 @@ def parse_args(argv=None):
 
     selection.add_argument(
         "--profile",
-        help="load config.json from profiles/<name>/",
+        help="load configs/<name>.json and scenarios from scenarios/<name>/",
     )
 
     parser.add_argument(
         "-s",
         "--scenario",
         type=Path,
-        help="scenario JSON file; with --profile, relative to the profile directory",
+        help="scenario JSON file; with --profile, relative to scenarios/<profile>/",
     )
 
     args = parser.parse_args(argv)
@@ -2124,21 +2124,23 @@ def resolve_paths(args):
         ):
             raise ValueError(f"不正なプロファイル名です: {args.profile}")
 
-        profiles_dir = (Path.cwd() / "profiles").resolve()
-        profile_dir = (profiles_dir / args.profile).resolve()
-        if not profile_dir.is_relative_to(profiles_dir):
+        repository_dir = Path.cwd().resolve()
+        configs_dir = (repository_dir / "configs").resolve()
+        scenarios_dir = (repository_dir / "scenarios").resolve()
+        scenario_dir = (scenarios_dir / args.profile).resolve()
+        if not scenario_dir.is_relative_to(scenarios_dir):
             raise ValueError(f"不正なプロファイル名です: {args.profile}")
 
         scenario_path = Path(args.scenario).expanduser()
         if not scenario_path.is_absolute():
-            scenario_path = profile_dir / scenario_path
+            scenario_path = scenario_dir / scenario_path
         scenario_path = scenario_path.resolve()
-        if not scenario_path.is_relative_to(profile_dir):
+        if not scenario_path.is_relative_to(scenario_dir):
             raise ValueError(
                 f"プロファイル外のシナリオは指定できません: {args.scenario}"
             )
 
-        return profile_dir / "config.json", scenario_path
+        return configs_dir / f"{args.profile}.json", scenario_path
 
     config_path = args.config
     if not config_path.is_absolute():

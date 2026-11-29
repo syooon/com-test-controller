@@ -44,12 +44,12 @@ uv run python -m compileall -q src tests
 
 - FDX統合テストは`127.0.0.1`の一時UDPポートを使い、CANoeや実ネットワークを必要としません。
 - 設定ファイル、シナリオ、ログ出力の一時データは`TemporaryDirectory`内に作成し、テスト後に削除します。
-- プロファイル検証テストは、リポジトリ内の`profiles/basic-serial/`を読み込みます。そのため、リポジトリルートで実行し、プロファイルファイルを維持してください。
+- プロファイル検証テストは、`configs/basic-serial.json`と`scenarios/basic-serial/`を読み込みます。そのため、リポジトリルートで実行し、これらのファイルを維持してください。
 - `unittest`ではSerial sender / receiverのプロセス起動やシリアル通信を実行しません。実機を使わないSerialのプロセス間通信確認は、次の手動スモークテストで行えます。
 
 ## 5. 実機を使わないSerialスモークテスト
 
-リポジトリルートの`command.sh`は、Linux上で`socat`を使って2組の仮想シリアルポートを作成します。`profiles/basic-serial/config.json`のポート指定に対応しています。
+`tests/command.sh`は、Linux上で`socat`を使って2組の仮想シリアルポートを作成します。`configs/basic-serial.json`のポート指定に対応しています。
 
 | 仮想ポートペア | 設定上の用途 |
 | :--- | :--- |
@@ -60,18 +60,18 @@ uv run python -m compileall -q src tests
 2. 端末1でリポジトリルートから次を実行し、プロセスを起動したままにします。
 
    ```bash
-   bash command.sh
+   bash tests/command.sh
    ```
 
 3. 端末2で同じリポジトリルートから基本シナリオを実行します。
 
    ```bash
-   uv run com-test-controller --profile basic-serial --scenario scenarios/basic-communication.json
+   uv run com-test-controller --profile basic-serial --scenario basic-communication.json
    ```
 
 4. 実行ログの`RUN SUMMARY`が`status=success`であることを確認します。終了後、端末1で`Ctrl+C`を押して仮想ポートを停止します。
 
-この確認では、Serial sender / receiverプロセスの起動、仮想ポート経由の送受信、シナリオの受信待ちを実行できます。実デバイスの電気的特性、実ポートのドライバーやボーレート動作、対象機器固有の応答を検証するものではありません。`command.sh`を使った実行は`unittest`のテスト件数には含めず、実施した場合は自動テスト結果と区別して記録してください。
+この確認では、Serial sender / receiverプロセスの起動、仮想ポート経由の送受信、シナリオの受信待ちを実行できます。実デバイスの電気的特性、実ポートのドライバーやボーレート動作、対象機器固有の応答を検証するものではありません。`tests/command.sh`を使った実行は`unittest`のテスト件数には含めず、実施した場合は自動テスト結果と区別して記録してください。
 
 ## 6. 未検証範囲
 

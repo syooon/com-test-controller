@@ -1,6 +1,6 @@
 {
   "control": {
-    "base_dir": ".",
+    "base_dir": "..",
     "control_host": "127.0.0.1",
     "control_port": 5001,
     "startup_timeout": 10,
@@ -14,7 +14,7 @@
     {
       "name": "target1_sender",
       "transport": "serial",
-      "base_dir": null,
+      "base_dir": "..",
       "serial_port": "/tmp/ttyV0",
       "baudrate": 115200,
       "serial_timeout": 1,
@@ -30,7 +30,7 @@
     {
       "name": "target2_sender",
       "transport": "serial",
-      "base_dir": null,
+      "base_dir": "..",
       "serial_port": "/tmp/ttyV2",
       "baudrate": 115200,
       "serial_timeout": 1,
@@ -48,7 +48,7 @@
     {
       "name": "target1_receiver",
       "transport": "serial",
-      "base_dir": ".",
+      "base_dir": "..",
       "port": "/tmp/ttyV1",
       "baudrate": 115200,
       "timeout": 1,
@@ -61,7 +61,7 @@
     {
       "name": "target2_receiver",
       "transport": "serial",
-      "base_dir": ".",
+      "base_dir": "..",
       "port": "/tmp/ttyV3",
       "baudrate": 115200,
       "timeout": 1,

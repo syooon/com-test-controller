@@ -25,15 +25,15 @@ class ProfileSelectionTests(unittest.TestCase):
                             "--profile",
                             "serial-test",
                             "--scenario",
-                            "scenarios/check.json",
+                            "check.json",
                         ]
                     )
                 )
 
-        self.assertEqual(config_path, root / "profiles/serial-test/config.json")
+        self.assertEqual(config_path, root / "configs/serial-test.json")
         self.assertEqual(
             scenario_path,
-            root / "profiles/serial-test/scenarios/check.json",
+            root / "scenarios/serial-test/check.json",
         )
 
     def test_explicit_config_and_scenario_paths_remain_supported(self):
@@ -41,11 +41,18 @@ class ProfileSelectionTests(unittest.TestCase):
             root = Path(temp_dir)
             with patch("pathlib.Path.cwd", return_value=root):
                 config_path, scenario_path = resolve_paths(
-                    parse_args(["--config", "config.json", "--scenario", "scenario.json"])
+                    parse_args(
+                        [
+                            "--config",
+                            "configs/config.json",
+                            "--scenario",
+                            "scenarios/scenario.json",
+                        ]
+                    )
                 )
 
-        self.assertEqual(config_path, root / "config.json")
-        self.assertEqual(scenario_path, root / "scenario.json")
+        self.assertEqual(config_path, root / "configs/config.json")
+        self.assertEqual(scenario_path, root / "scenarios/scenario.json")
 
     def test_profile_rejects_directory_traversal(self):
         with self.assertRaises(ValueError):
@@ -71,7 +78,7 @@ class ProfileSelectionTests(unittest.TestCase):
                         "--profile",
                         "basic-serial",
                         "--scenario",
-                        "scenarios/basic-communication.json",
+                        "basic-communication.json",
                     ]
                 )
             )

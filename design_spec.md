@@ -12,8 +12,8 @@ Serial通信では、senderとreceiverを必要な台数だけ子プロセスと
 flowchart LR
     Operator["利用者"]
     CLI["CLI<br/>--profile / --config / --scenario"]
-    Config["config.json<br/>機器・通信設定"]
-    Scenario["scenario.json<br/>実行ステップ"]
+    Config["configs/*.json<br/>機器・通信設定"]
+    Scenario["scenarios/**/*.json<br/>実行ステップ"]
     Controller["controler.py<br/>ControlRunner / 検証 / 実行"]
     TCPServer["ReceiverTCPServer<br/>Serial受信通知を受付"]
     Queues["receiver別の受信キュー"]
@@ -69,32 +69,34 @@ FDXのみを使う構成ではSerial用子プロセスとSerial用TCPサーバ�
 
 ### 3.1 プロファイル構成
 
-通信環境ごとに`profiles/<profile-name>/`を作成します。環境設定は1つの`config.json`で共有し、シナリオは`scenarios/`に複数配置します。送信ファイルはシナリオ間で共有できます。
+JSON形式の設定ファイルは`configs/`、シナリオファイルは`scenarios/`で管理します。プロファイルごとに`configs/<profile-name>.json`と`scenarios/<profile-name>/`を用意します。送信ファイルはJSONファイルとは分けて管理します。
 
 ```text
-profiles/
+configs/
+├── config.json
+└── basic-serial.json
+scenarios/
+├── scenario.json
 └── basic-serial/
-    ├── config.json
-    ├── scenarios/
-    │   ├── basic-communication.json
-    │   └── another-scenario.json
-    └── send_files/
-        └── send_commands.txt
+    ├── basic-communication.json
+    └── another-scenario.json
+send_files/
+└── send_commands.txt
 ```
 
 プロファイルとシナリオを指定して実行します。
 
 ```bash
-uv run com-test-controller --profile basic-serial --scenario scenarios/basic-communication.json
+uv run com-test-controller --profile basic-serial --scenario basic-communication.json
 ```
 
-プロファイル指定時、`--scenario`の相対パスはプロファイルフォルダを基準に解決します。プロファイル外を指すパスは指定できません。プロファイルを使わず、設定ファイルとシナリオを個別に指定する既存形式も利用できます。
+プロファイル指定時、設定は`configs/<profile-name>.json`から読み込みます。`--scenario`の相対パスは`scenarios/<profile-name>/`を基準に解決します。プロファイル外を指すパスは指定できません。プロファイルを使わず、設定ファイルとシナリオを個別に指定する形式も利用できます。
 
 ```bash
-uv run com-test-controller --config config.json --scenario scenario.json
+uv run com-test-controller --config configs/config.json --scenario scenarios/scenario.json
 ```
 
-`send_file.file`の相対パスは、選択したシナリオJSONのあるディレクトリを基準に解決します。そのため、`scenarios/basic-communication.json`から`send_files/send_commands.txt`を参照する場合は、`../send_files/send_commands.txt`と指定します。
+送信ファイルは共通の`send_files/`に配置できます。`send_file.file`の相対パスは、選択したシナリオJSONのあるディレクトリを基準に解決します。`scenarios/scenario.json`から`send_files/send_commands.txt`を参照する場合は`../send_files/send_commands.txt`、`scenarios/basic-serial/basic-communication.json`からは`../../send_files/send_commands.txt`と指定します。
 
 ### 3.2 統合設定ファイル
 

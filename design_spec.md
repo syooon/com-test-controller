@@ -103,7 +103,7 @@ uv run com-test-controller --config configs/config.json --scenario scenarios/sce
 
 統合設定のルートには`control`、`senders`、`receivers`を指定します。`sender` / `receiver`の単数形および名前をキーにするオブジェクト形式も受け付けます。配列形式では各要素の`name`が必須で、重複名はエラーです。未知の設定キーや不正な型・値は読み込み時にエラーになります。
 
-`control.base_dir`および各sender / receiverの`base_dir`が相対パスの場合は、設定ファイルのあるディレクトリを基準に解決します。`control.base_dir`が`null`の場合も設定ファイルのあるディレクトリを使用します。`log_dir`と`log_file`は各項目の説明に記載した基準ディレクトリから解決します。
+`control.base_dir`および各sender / receiverの`base_dir`が相対パスの場合は、設定ファイルのあるディレクトリを基準に解決します。`control.base_dir`が`null`の場合も設定ファイルのあるディレクトリを使用します。`log_dir`と`log_file`は各項目の説明に記載した基準ディレクトリから解決します。設定ファイルの時間値はすべてミリ秒（ms）で指定します。
 
 #### `control`
 
@@ -112,10 +112,10 @@ uv run com-test-controller --config configs/config.json --scenario scenarios/sce
 | `base_dir` | `null` | 制御ログと子プロセス起動時の作業ディレクトリの基準 |
 | `sender_host` / `sender_port` | `127.0.0.1` / `5000` | 個別senderのTCP接続先が省略された場合の既定値 |
 | `control_host` / `control_port` | `127.0.0.1` / `5001` | Serial receiverからの通知を受けるcontroller側TCP待受先 |
-| `startup_timeout` | `10`秒 | Serial senderの起動・接続待ち上限 |
-| `shutdown_timeout` | `5`秒 | 子プロセス終了待ち上限 |
-| `connect_timeout` | `3`秒 | senderへのTCP接続タイムアウト |
-| `default_send_timeout` | `30`秒 | シナリオの送信タイムアウト既定値 |
+| `startup_timeout_ms` | `10000` | Serial senderの起動・接続待ち上限 |
+| `shutdown_timeout_ms` | `5000` | 子プロセス終了待ち上限 |
+| `connect_timeout_ms` | `3000` | senderへのTCP接続タイムアウト |
+| `default_send_timeout_ms` | `30000` | シナリオの送信タイムアウト既定値 |
 | `log_dir` | `logs` | 実行ログの親ディレクトリ |
 | `log_file` | `control.log` | 制御ログ名。相対パスは`log_dir`基準 |
 
@@ -128,10 +128,10 @@ uv run com-test-controller --config configs/config.json --scenario scenarios/sce
 | `transport` | 全sender | `serial`または`fdx`。既定値は`serial` |
 | `base_dir` | 全sender | 相対パス基準。`null`なら設定ファイルのあるディレクトリ |
 | `serial_port`, `baudrate` | Serial | シリアルデバイスと通信速度 |
-| `serial_timeout`, `write_timeout` | Serial | シリアル読み書きタイムアウト（秒） |
+| `serial_timeout_ms`, `write_timeout_ms` | Serial | シリアル読み書きタイムアウト（ミリ秒） |
 | `line_ending` | Serial | 送信時の改行コード。`CR`、`LF`、`CRLF`。既定値は`LF` |
 | `tcp_host`, `tcp_port` | Serial | controllerから接続するsender TCP待受先 |
-| `tcp_backlog`, `tcp_accept_timeout` | Serial | TCP接続待ち行列とacceptタイムアウト |
+| `tcp_backlog`, `tcp_accept_timeout_ms` | Serial | TCP接続待ち行列とacceptタイムアウト（ミリ秒） |
 | `chunk_size` | Serial | シリアル送信チャンクサイズ |
 | `fdx_host`, `fdx_port` | FDX | CANoeのIPv4アドレスとFDX UDPポート |
 | `log_dir`, `log_file` | 全sender | senderログ設定。実行時は実行ログフォルダに集約 |
@@ -144,10 +144,10 @@ Serial senderの`tcp_host`と`tcp_port`は省略可能で、`control.sender_host
 
 | キー | 適用先 | 説明 |
 | :--- | :--- | :--- |
-| `port`, `baudrate`, `timeout` | Serial | シリアルデバイス、通信速度、読み込みタイムアウト（秒） |
+| `port`, `baudrate`, `timeout_ms` | Serial | シリアルデバイス、通信速度、読み込みタイムアウト（ミリ秒） |
 | `line_ending` | Serial | 受信データの区切りコード。`CR`、`LF`、`CRLF`。既定値は`LF` |
 | `control_host`, `control_port` | Serial | controller側のTCP通知先 |
-| `notify_timeout` | Serial | 通知接続タイムアウト（秒） |
+| `notify_timeout_ms` | Serial | 通知接続タイムアウト（ミリ秒） |
 | `fdx_host`, `fdx_port` | FDX | CANoeのIPv4アドレスとFDX UDPポート |
 
 FDX receiverでは`fdx_host`と`fdx_port`が必須です。Serial専用キーとFDX専用キーは、それぞれ該当する通信方式でのみ必須になります。
@@ -179,7 +179,7 @@ FDX receiverでは`fdx_host`と`fdx_port`が必須です。Serial専用キーと
 
 - `settings.stop_on_error`: ステップ失敗時にシナリオを停止するか。既定値は`true`。
 - `settings.default_timeout_ms`: 受信待ちの既定タイムアウト。既定値は`10000`ミリ秒。
-- `settings.send_timeout_ms`: `send_text` / `send_file`の既定タイムアウト。省略時は`control.default_send_timeout`（秒）をミリ秒に換算。
+- `settings.send_timeout_ms`: `send_text` / `send_file`の既定タイムアウト。省略時は`control.default_send_timeout_ms`を使用。
 - `send_text.repeat`: 1以上の整数、既定値は`1`。`interval_ms`は繰り返し間の待ち時間で、既定値は`0`。
 - `send_text.timeout_ms` / `send_file.timeout_ms`: 正の数値（ミリ秒）。
 - `wait_for.match`: `exact`、`contains`、`regex`のいずれか。既定値は`exact`。

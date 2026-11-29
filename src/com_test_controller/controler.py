@@ -49,10 +49,10 @@ DEFAULT_CONTROL_CONFIG = {
     "sender_port": 5000,
     "control_host": "127.0.0.1",
     "control_port": 5001,
-    "startup_timeout": 10,
-    "shutdown_timeout": 5,
-    "connect_timeout": 3,
-    "default_send_timeout": 30,
+    "startup_timeout_ms": 10000,
+    "shutdown_timeout_ms": 5000,
+    "connect_timeout_ms": 3000,
+    "default_send_timeout_ms": 30000,
     "log_dir": "logs",
     "log_file": "control.log",
 }
@@ -61,13 +61,13 @@ DEFAULT_SENDER_CONFIG = {
     "base_dir": None,
     "serial_port": "/tmp/ttyV0",
     "baudrate": 115200,
-    "serial_timeout": 1,
-    "write_timeout": 10,
+    "serial_timeout_ms": 1000,
+    "write_timeout_ms": 10000,
     "line_ending": DEFAULT_LINE_ENDING,
     "tcp_host": "127.0.0.1",
     "tcp_port": 5000,
     "tcp_backlog": 5,
-    "tcp_accept_timeout": 1.0,
+    "tcp_accept_timeout_ms": 1000,
     "log_dir": "logs",
     "log_file": "sender.log",
     "chunk_size": 4096,
@@ -85,10 +85,10 @@ REQUIRED_SERIAL_RECEIVER_CONFIG_KEYS = frozenset(
     {
         "port",
         "baudrate",
-        "timeout",
+        "timeout_ms",
         "control_host",
         "control_port",
-        "notify_timeout",
+        "notify_timeout_ms",
     }
 )
 OPTIONAL_SERIAL_RECEIVER_CONFIG_KEYS = frozenset({"line_ending"})
@@ -269,14 +269,14 @@ def _parse_senders_section(raw, anchor_dir, default_host, default_port):
             require_int(port, f"senders.{name}.tcp_port", min_value=1, max_value=65535)
             require_str(normalized["serial_port"], f"senders.{name}.serial_port", allow_empty=False)
             require_int(normalized["baudrate"], f"senders.{name}.baudrate", min_value=1)
-            require_number(normalized["serial_timeout"], f"senders.{name}.serial_timeout", allow_zero=True)
-            require_number(normalized["write_timeout"], f"senders.{name}.write_timeout", allow_zero=True)
+            require_number(normalized["serial_timeout_ms"], f"senders.{name}.serial_timeout_ms", allow_zero=True)
+            require_number(normalized["write_timeout_ms"], f"senders.{name}.write_timeout_ms", allow_zero=True)
             normalized["line_ending"] = require_line_ending(
                 normalized["line_ending"],
                 f"senders.{name}.line_ending",
             )
             require_int(normalized["tcp_backlog"], f"senders.{name}.tcp_backlog", min_value=1)
-            require_number(normalized["tcp_accept_timeout"], f"senders.{name}.tcp_accept_timeout", allow_zero=False)
+            require_number(normalized["tcp_accept_timeout_ms"], f"senders.{name}.tcp_accept_timeout_ms", allow_zero=False)
             require_int(normalized["chunk_size"], f"senders.{name}.chunk_size", min_value=1)
             endpoint = (host, port)
             if endpoint in used_endpoints:
@@ -384,10 +384,10 @@ def _parse_receivers_section(raw, anchor_dir):
             )
             require_str(normalized["port"], f"receivers.{name}.port", allow_empty=False)
             require_int(normalized["baudrate"], f"receivers.{name}.baudrate", min_value=1)
-            require_number(normalized["timeout"], f"receivers.{name}.timeout", allow_zero=True)
+            require_number(normalized["timeout_ms"], f"receivers.{name}.timeout_ms", allow_zero=True)
             require_str(normalized["control_host"], f"receivers.{name}.control_host", allow_empty=False)
             require_int(normalized["control_port"], f"receivers.{name}.control_port", min_value=1, max_value=65535)
-            require_number(normalized["notify_timeout"], f"receivers.{name}.notify_timeout", allow_zero=False)
+            require_number(normalized["notify_timeout_ms"], f"receivers.{name}.notify_timeout_ms", allow_zero=False)
         else:
             normalized["fdx_host"] = require_str(
                 cfg["fdx_host"],
@@ -489,31 +489,31 @@ def load_config(config_path=None, *, explicit=False):
         control_port=control_port,
         startup_timeout=float(
             require_number(
-                merged_control["startup_timeout"],
-                "control.startup_timeout",
+                merged_control["startup_timeout_ms"],
+                "control.startup_timeout_ms",
                 allow_zero=False,
-            )
+            ) / 1000
         ),
         shutdown_timeout=float(
             require_number(
-                merged_control["shutdown_timeout"],
-                "control.shutdown_timeout",
+                merged_control["shutdown_timeout_ms"],
+                "control.shutdown_timeout_ms",
                 allow_zero=False,
-            )
+            ) / 1000
         ),
         connect_timeout=float(
             require_number(
-                merged_control["connect_timeout"],
-                "control.connect_timeout",
+                merged_control["connect_timeout_ms"],
+                "control.connect_timeout_ms",
                 allow_zero=False,
-            )
+            ) / 1000
         ),
         default_send_timeout=float(
             require_number(
-                merged_control["default_send_timeout"],
-                "control.default_send_timeout",
+                merged_control["default_send_timeout_ms"],
+                "control.default_send_timeout_ms",
                 allow_zero=False,
-            )
+            ) / 1000
         ),
         senders=senders,
         receivers=receivers,

@@ -44,13 +44,13 @@ DEFAULT_CONFIG = {
     "base_dir": None,
     "serial_port": "/tmp/ttyV0",
     "baudrate": 115200,
-    "serial_timeout": 1,
-    "write_timeout": 10,
+    "serial_timeout_ms": 1000,
+    "write_timeout_ms": 10000,
     "line_ending": DEFAULT_LINE_ENDING,
     "tcp_host": "127.0.0.1",
     "tcp_port": 5000,
     "tcp_backlog": 5,
-    "tcp_accept_timeout": 1.0,
+    "tcp_accept_timeout_ms": 1000,
     "log_dir": "logs",
     "log_file": "sender.log",
     "chunk_size": 4096,
@@ -102,11 +102,11 @@ def load_config(config_path=None, *, explicit=False):
         serial_port=_require_str(merged["serial_port"], "serial_port"),
         baudrate=_require_int(merged["baudrate"], "baudrate", min_value=1),
         serial_timeout=_require_number(
-            merged["serial_timeout"], "serial_timeout", allow_zero=True
-        ),
+            merged["serial_timeout_ms"], "serial_timeout_ms", allow_zero=True
+        ) / 1000,
         write_timeout=_require_number(
-            merged["write_timeout"], "write_timeout", allow_zero=True
-        ),
+            merged["write_timeout_ms"], "write_timeout_ms", allow_zero=True
+        ) / 1000,
         line_ending=_require_line_ending(merged["line_ending"]),
         tcp_host=_require_str(merged["tcp_host"], "tcp_host"),
         tcp_port=_require_int(
@@ -114,8 +114,10 @@ def load_config(config_path=None, *, explicit=False):
         ),
         tcp_backlog=_require_int(merged["tcp_backlog"], "tcp_backlog", min_value=1),
         tcp_accept_timeout=_require_number(
-            merged["tcp_accept_timeout"], "tcp_accept_timeout", allow_zero=False
-        ),
+            merged["tcp_accept_timeout_ms"],
+            "tcp_accept_timeout_ms",
+            allow_zero=False,
+        ) / 1000,
         log_dir=log_dir,
         log_file=log_file,
         chunk_size=_require_int(merged["chunk_size"], "chunk_size", min_value=1),
@@ -152,11 +154,11 @@ def load_normalized_config(config_path):
         serial_port=_require_str(raw["serial_port"], "serial_port"),
         baudrate=_require_int(raw["baudrate"], "baudrate", min_value=1),
         serial_timeout=_require_number(
-            raw["serial_timeout"], "serial_timeout", allow_zero=True
-        ),
+            raw["serial_timeout_ms"], "serial_timeout_ms", allow_zero=True
+        ) / 1000,
         write_timeout=_require_number(
-            raw["write_timeout"], "write_timeout", allow_zero=True
-        ),
+            raw["write_timeout_ms"], "write_timeout_ms", allow_zero=True
+        ) / 1000,
         line_ending=_require_line_ending(raw["line_ending"]),
         tcp_host=_require_str(raw["tcp_host"], "tcp_host"),
         tcp_port=_require_int(
@@ -164,8 +166,10 @@ def load_normalized_config(config_path):
         ),
         tcp_backlog=_require_int(raw["tcp_backlog"], "tcp_backlog", min_value=1),
         tcp_accept_timeout=_require_number(
-            raw["tcp_accept_timeout"], "tcp_accept_timeout", allow_zero=False
-        ),
+            raw["tcp_accept_timeout_ms"],
+            "tcp_accept_timeout_ms",
+            allow_zero=False,
+        ) / 1000,
         log_dir=log_dir,
         log_file=log_file,
         chunk_size=_require_int(raw["chunk_size"], "chunk_size", min_value=1),

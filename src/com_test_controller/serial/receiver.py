@@ -37,12 +37,12 @@ REQUIRED_CONFIG_KEYS = frozenset(
         "base_dir",
         "port",
         "baudrate",
-        "timeout",
+        "timeout_ms",
         "log_dir",
         "log_file",
         "control_host",
         "control_port",
-        "notify_timeout",
+        "notify_timeout_ms",
     }
 )
 OPTIONAL_CONFIG_KEYS = frozenset({"line_ending"})
@@ -95,7 +95,9 @@ def load_config(config_path=None):
         base_dir=base_dir,
         port=_require_str(raw["port"], "port", allow_empty=False),
         baudrate=_require_int(raw["baudrate"], "baudrate", min_value=1),
-        timeout=_require_number(raw["timeout"], "timeout", allow_zero=True),
+        timeout=_require_number(
+            raw["timeout_ms"], "timeout_ms", allow_zero=True
+        ) / 1000,
         log_dir=log_dir,
         log_file=log_file,
         control_host=_require_str(
@@ -105,8 +107,8 @@ def load_config(config_path=None):
             raw["control_port"], "control_port", min_value=1, max_value=65535
         ),
         notify_timeout=_require_number(
-            raw["notify_timeout"], "notify_timeout", allow_zero=False
-        ),
+            raw["notify_timeout_ms"], "notify_timeout_ms", allow_zero=False
+        ) / 1000,
         line_ending=_require_line_ending(
             raw.get("line_ending", DEFAULT_LINE_ENDING)
         ),
@@ -148,7 +150,9 @@ def load_normalized_config(config_path):
         base_dir=base_dir,
         port=_require_str(raw["port"], "port", allow_empty=False),
         baudrate=_require_int(raw["baudrate"], "baudrate", min_value=1),
-        timeout=_require_number(raw["timeout"], "timeout", allow_zero=True),
+        timeout=_require_number(
+            raw["timeout_ms"], "timeout_ms", allow_zero=True
+        ) / 1000,
         log_dir=log_dir,
         log_file=log_file,
         control_host=_require_str(
@@ -158,8 +162,8 @@ def load_normalized_config(config_path):
             raw["control_port"], "control_port", min_value=1, max_value=65535
         ),
         notify_timeout=_require_number(
-            raw["notify_timeout"], "notify_timeout", allow_zero=False
-        ),
+            raw["notify_timeout_ms"], "notify_timeout_ms", allow_zero=False
+        ) / 1000,
         line_ending=_require_line_ending(
             raw.get("line_ending", DEFAULT_LINE_ENDING)
         ),

@@ -1,0 +1,17 @@
+[project]
+name = "com-test-controller"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Nishihara Sho", email = "nsyo11232413@gmail.com" }
+]
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+com-test-controller = "com_test_controller:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

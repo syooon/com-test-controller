@@ -25,6 +25,7 @@ from com_test_controller.logging_utils import (
     make_console_handler,
     make_file_handler,
 )
+from com_test_controller.time_utils import milliseconds_to_seconds
 from com_test_controller.validation import (
     require_int as _require_int,
     require_number as _require_number,
@@ -246,7 +247,7 @@ class ControlNotifier:
                 if self._sock is None:
                     sock = socket.create_connection(
                         (self.host, self.port),
-                        timeout=self.timeout_ms / 1000,
+                        timeout=milliseconds_to_seconds(self.timeout_ms),
                     )
                     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     self._sock = sock
@@ -381,7 +382,7 @@ def main(port=None, baudrate=None, config_path=None, normalized_config=False):
         with serial.Serial(
             port=target_port,
             baudrate=target_baudrate,
-            timeout=config.timeout_ms / 1000,
+            timeout=milliseconds_to_seconds(config.timeout_ms),
         ) as ser:
             receive_loop(
                 ser,

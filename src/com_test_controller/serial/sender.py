@@ -24,6 +24,7 @@ from com_test_controller.logging_utils import (
     make_console_handler,
     make_file_handler,
 )
+from com_test_controller.time_utils import milliseconds_to_seconds
 from com_test_controller.validation import (
     require_int as _require_int,
     require_number as _require_number,
@@ -219,8 +220,8 @@ def open_serial(config, logger):
     ser = serial.Serial(
         port=config.serial_port,
         baudrate=config.baudrate,
-        timeout=config.serial_timeout_ms / 1000,
-        write_timeout=config.write_timeout_ms / 1000,
+        timeout=milliseconds_to_seconds(config.serial_timeout_ms),
+        write_timeout=milliseconds_to_seconds(config.write_timeout_ms),
     )
 
     logger.info(
@@ -455,11 +456,11 @@ def process_command(
             )
 
             if stop_event is not None:
-                if stop_event.wait(milliseconds / 1000):
+                if stop_event.wait(milliseconds_to_seconds(milliseconds)):
                     logger.info("WAIT INTERRUPTED")
                     return False, True, "OK: wait interrupted"
             else:
-                time.sleep(milliseconds / 1000)
+                time.sleep(milliseconds_to_seconds(milliseconds))
 
             logger.info("WAIT END")
 
@@ -638,7 +639,9 @@ class SenderApp:
         try:
             server.bind((self.config.tcp_host, self.config.tcp_port))
             server.listen(self.config.tcp_backlog)
-            server.settimeout(self.config.tcp_accept_timeout_ms / 1000)
+            server.settimeout(
+                milliseconds_to_seconds(self.config.tcp_accept_timeout_ms)
+            )
 
             self.logger.info(
                 "TCP server started: %s:%d",
@@ -691,7 +694,7 @@ class SenderApp:
                     self.config.tcp_port,
                 )
 
-                while not self.stop_event.wait(500 / 1000):
+                while not self.stop_event.wait(milliseconds_to_seconds(500)):
                     if not tcp_thread.is_alive():
                         self.logger.error("TCP server thread stopped unexpectedly")
                         exit_code = 1
@@ -745,7 +748,9 @@ class SenderApp:
             self.stop_event.set()
 
             tcp_thread.join(
-                timeout=self.config.tcp_accept_timeout_ms / 1000 + 1000 / 1000
+                timeout=milliseconds_to_seconds(
+                    self.config.tcp_accept_timeout_ms + 1000
+                )
             )
 
             with self.serial_lock:

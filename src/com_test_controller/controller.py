@@ -40,6 +40,7 @@ from com_test_controller.logging_utils import (
     make_file_handler,
     make_json_file_handler,
 )
+from com_test_controller.time_utils import milliseconds_to_seconds
 from com_test_controller.validation import (
     require_bool,
     require_int,
@@ -1442,7 +1443,7 @@ class SenderClient:
 
         sock = socket.create_connection(
             (self.host, self.port),
-            timeout=timeout_ms / 1000,
+            timeout=milliseconds_to_seconds(timeout_ms),
         )
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
@@ -1524,7 +1525,7 @@ class SenderClient:
                     f"sender.py[{self.name}]からの応答待ちがタイムアウトしました"
                 )
 
-            sock.settimeout(remaining_ms / 1000)
+            sock.settimeout(milliseconds_to_seconds(remaining_ms))
 
             try:
                 chunk = sock.recv(4096)
@@ -1560,7 +1561,7 @@ class SenderClient:
             try:
                 try:
                     sock = self._require_socket_locked()
-                    sock.settimeout(timeout_ms / 1000)
+                    sock.settimeout(milliseconds_to_seconds(timeout_ms))
                     sock.sendall(data)
 
                 except ConnectionError:
@@ -1572,7 +1573,7 @@ class SenderClient:
 
                     self._connect_locked(self.connect_timeout_ms)
                     sock = self._require_socket_locked()
-                    sock.settimeout(timeout_ms / 1000)
+                    sock.settimeout(milliseconds_to_seconds(timeout_ms))
                     sock.sendall(data)
 
                 return self._read_line_locked(timeout_ms)
@@ -1700,7 +1701,7 @@ def stop_process(process, name, shutdown_timeout_ms):
     process.terminate()
 
     try:
-        process.wait(timeout=shutdown_timeout_ms / 1000)
+        process.wait(timeout=milliseconds_to_seconds(shutdown_timeout_ms))
 
     except subprocess.TimeoutExpired:
         logger.warning(
@@ -1978,7 +1979,7 @@ class ControlRunner:
                 pass
 
             client.close()
-            time.sleep(200 / 1000)
+            time.sleep(milliseconds_to_seconds(200))
 
         raise TimeoutError(f"sender.py[{sender_name}]の起動待ちがタイムアウトしました")
 
@@ -2073,7 +2074,7 @@ class ControlRunner:
             )
 
             if index < repeat - 1 and interval_ms > 0:
-                if self.stop_event.wait(interval_ms / 1000):
+                if self.stop_event.wait(milliseconds_to_seconds(interval_ms)):
                     raise InterruptedError("シナリオが中断されました")
 
     def execute_send_fdx(self, step):
@@ -2268,7 +2269,7 @@ class ControlRunner:
         wait_ms = step["milliseconds"]
         logger.info("[WAIT] %.3f ms", wait_ms)
 
-        if self.stop_event.wait(wait_ms / 1000):
+        if self.stop_event.wait(milliseconds_to_seconds(wait_ms)):
             raise InterruptedError("シナリオが中断されました")
 
     def execute_wait_for(self, step, default_timeout_ms, index=None):
@@ -2312,7 +2313,9 @@ class ControlRunner:
                     # timeout=0 の場合でもキューに溜まっている受信済みデータは確認する
                     item = target_queue.get_nowait()
                 else:
-                    item = target_queue.get(timeout=min(remaining_ms, 200) / 1000)
+                    item = target_queue.get(
+                        timeout=milliseconds_to_seconds(min(remaining_ms, 200))
+                    )
 
             except queue.Empty:
                 if remaining_ms <= 0:
@@ -2435,7 +2438,9 @@ class ControlRunner:
             if remaining_ms <= 0:
                 break
             if not made_progress:
-                self.stop_event.wait(min(remaining_ms, 50) / 1000)
+                self.stop_event.wait(
+                    milliseconds_to_seconds(min(remaining_ms, 50))
+                )
             drain_initial_queues = False
 
         if self.stop_event.is_set():
@@ -2503,7 +2508,9 @@ class ControlRunner:
                 data.hex(),
             )
             remaining_ms = max(0, deadline_ms - _monotonic_ms())
-            if self.stop_event.wait(min(50, remaining_ms) / 1000):
+            if self.stop_event.wait(
+                milliseconds_to_seconds(min(50, remaining_ms))
+            ):
                 raise InterruptedError("シナリオが中断されました")
 
         if self.stop_event.is_set():
@@ -2579,7 +2586,9 @@ class ControlRunner:
                 return True
 
             remaining_ms = max(0, deadline_ms - _monotonic_ms())
-            if self.stop_event.wait(min(50, remaining_ms) / 1000):
+            if self.stop_event.wait(
+                milliseconds_to_seconds(min(50, remaining_ms))
+            ):
                 raise InterruptedError("シナリオが中断されました")
 
         if self.stop_event.is_set():
@@ -2940,7 +2949,7 @@ class ControlRunner:
 
             if self.receiver_processes:
                 # receiver.pyの起動猶予
-                time.sleep(1000 / 1000)
+                time.sleep(milliseconds_to_seconds(1000))
 
                 for name, proc in self.receiver_processes.items():
                     if proc.poll() is not None:
@@ -2973,7 +2982,7 @@ class ControlRunner:
                 tcp_server.server_close()
 
             if server_thread is not None:
-                server_thread.join(timeout=2000 / 1000)
+                server_thread.join(timeout=milliseconds_to_seconds(2000))
 
             for temp_path in temp_config_paths:
                 try:

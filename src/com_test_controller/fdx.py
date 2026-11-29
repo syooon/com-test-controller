@@ -3,6 +3,8 @@ import socket
 import struct
 from dataclasses import dataclass
 
+from com_test_controller.time_utils import milliseconds_to_seconds
+
 
 FDX_SIGNATURE = 0x584446656F4E4143
 _FDX_SIGNATURE_BYTES = struct.pack("<Q", FDX_SIGNATURE)
@@ -668,7 +670,7 @@ class FdxClient:
         return sent
 
     def request_data(self, group_id, timeout_ms):
-        self._socket.settimeout(timeout_ms / 1000)
+        self._socket.settimeout(milliseconds_to_seconds(timeout_ms))
         self.send_command("data_request", group_id=group_id)
         try:
             while True:
@@ -685,7 +687,7 @@ class FdxClient:
             ) from exc
 
     def request_status(self, timeout_ms):
-        self._socket.settimeout(timeout_ms / 1000)
+        self._socket.settimeout(milliseconds_to_seconds(timeout_ms))
         self.send_command("status_request")
         try:
             while True:
@@ -700,7 +702,7 @@ class FdxClient:
             raise TimeoutError("FDX StatusRequest timed out") from exc
 
     def receive_data(self, timeout_ms):
-        self._socket.settimeout(timeout_ms / 1000)
+        self._socket.settimeout(milliseconds_to_seconds(timeout_ms))
         try:
             response = self._receive_datagram()
             exchanges = parse_datagram(
@@ -720,7 +722,7 @@ class FdxClient:
         timeout_ms,
         one_way=False,
     ):
-        self._socket.settimeout(timeout_ms / 1000)
+        self._socket.settimeout(milliseconds_to_seconds(timeout_ms))
         self.send_command(
             "function_call",
             function_id=function_id,

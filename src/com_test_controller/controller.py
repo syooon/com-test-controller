@@ -777,6 +777,9 @@ def validate_scenario(
                     allow_zero=False,
                 )
 
+        elif step_type in ("start_measurement", "stop_measurement"):
+            _validate_target_transport(step, "sender", config.senders, index, "fdx")
+
         elif step_type == "send_fdx":
             _validate_target_transport(step, "sender", config.senders, index, "fdx")
             require_int(
@@ -1632,6 +1635,29 @@ class ControlRunner:
         data = bytes.fromhex(step["data_hex"])
         self.send_fdx_data(sender_name, step["group_id"], data)
 
+    def execute_fdx_measurement(self, step, action):
+        sender_name = step.get("sender")
+        if sender_name is None:
+            sender_name = next(
+                name
+                for name, config in self.config.senders.items()
+                if config.get("transport") == "fdx"
+            )
+
+        client = self._fdx_client("sender", sender_name)
+        if action == "start":
+            packet_bytes = client.start_measurement()
+        elif action == "stop":
+            packet_bytes = client.stop_measurement()
+        else:
+            raise ValueError(f"未対応のFDX計測操作です: {action}")
+        logger.info(
+            "FDX %s_MEASUREMENT [%s] datagram_bytes=%d",
+            action.upper(),
+            sender_name,
+            packet_bytes,
+        )
+
     def execute_send_file(self, step, default_send_timeout_ms, index):
         """send_fileステップでテキストファイルを送信する"""
 
@@ -1941,6 +1967,12 @@ class ControlRunner:
 
             elif step_type == "send_fdx":
                 self.execute_send_fdx(step)
+
+            elif step_type == "start_measurement":
+                self.execute_fdx_measurement(step, "start")
+
+            elif step_type == "stop_measurement":
+                self.execute_fdx_measurement(step, "stop")
 
             elif step_type == "send_file":
                 self.execute_send_file(step, send_timeout_ms, index)

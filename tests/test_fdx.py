@@ -10,6 +10,8 @@ from com_test_controller.fdx import (
     FdxProtocolError,
     build_data_exchange,
     build_data_request,
+    build_start_measurement,
+    build_stop_measurement,
     parse_datagram,
 )
 
@@ -30,6 +32,16 @@ class FdxPacketTests(unittest.TestCase):
         self.assertEqual(
             packet[16:],
             struct.pack("<HHH", 6, 0x0006, 1),
+        )
+
+    def test_measurement_commands_have_no_payload(self):
+        self.assertEqual(
+            build_start_measurement(sequence_number=1)[16:],
+            struct.pack("<HH", 4, 0x0001),
+        )
+        self.assertEqual(
+            build_stop_measurement(sequence_number=2)[16:],
+            struct.pack("<HH", 4, 0x0002),
         )
 
     def test_data_exchange_respects_maximum_udp_payload_size(self):

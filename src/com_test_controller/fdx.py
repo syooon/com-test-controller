@@ -7,6 +7,8 @@ FDX_SIGNATURE = 0x584446656F4E4143
 FDX_MAJOR_VERSION = 1
 FDX_MINOR_VERSION = 0
 
+COMMAND_START_MEASUREMENT = 0x0001
+COMMAND_STOP_MEASUREMENT = 0x0002
 COMMAND_DATA_EXCHANGE = 0x0005
 COMMAND_DATA_REQUEST = 0x0006
 COMMAND_DATA_ERROR = 0x0007
@@ -20,6 +22,10 @@ FDX_PROTOCOL_FLAGS = 0
 
 _HEADER = struct.Struct("<QBBHHH")
 _COMMAND_HEADER = struct.Struct("<HH")
+_EMPTY_COMMANDS = {
+    COMMAND_START_MEASUREMENT,
+    COMMAND_STOP_MEASUREMENT,
+}
 _DATA_REQUEST_COMMAND = struct.Struct("<HHH")
 _DATA_EXCHANGE_COMMAND = struct.Struct("<HHHH")
 _DATA_EXCHANGE_BODY_HEADER = struct.Struct("<HH")
@@ -80,6 +86,22 @@ def build_data_request(group_id, sequence_number):
     return _build_packet(command, sequence_number)
 
 
+def build_start_measurement(sequence_number):
+    command = _COMMAND_HEADER.pack(
+        _COMMAND_HEADER.size,
+        COMMAND_START_MEASUREMENT,
+    )
+    return _build_packet(command, sequence_number)
+
+
+def build_stop_measurement(sequence_number):
+    command = _COMMAND_HEADER.pack(
+        _COMMAND_HEADER.size,
+        COMMAND_STOP_MEASUREMENT,
+    )
+    return _build_packet(command, sequence_number)
+
+
 def build_data_exchange(group_id, data, sequence_number):
     group_id = _validate_group_id(group_id)
     if not isinstance(data, bytes):
@@ -131,6 +153,11 @@ def parse_datagram(packet):
             if len(data) != data_size or command_size != expected_command_size:
                 raise FdxProtocolError("FDX DataExchange data size does not match")
             exchanges.append(FdxDataExchange(group_id, data))
+        elif command_code in _EMPTY_COMMANDS:
+            if command_size != _COMMAND_HEADER.size:
+                raise FdxProtocolError(
+                    "FDX measurement command must not contain a payload"
+                )
         elif command_code == COMMAND_DATA_ERROR:
             raise FdxProtocolError("CANoe returned an FDX DataError command")
 
@@ -159,6 +186,17 @@ class FdxClient:
 
     def send_data_exchange(self, group_id, data):
         packet = build_data_exchange(group_id, data, self._next_sequence_number())
+        return self._send_packet(packet)
+
+    def start_measurement(self):
+        packet = build_start_measurement(self._next_sequence_number())
+        return self._send_packet(packet)
+
+    def stop_measurement(self):
+        packet = build_stop_measurement(self._next_sequence_number())
+        return self._send_packet(packet)
+
+    def _send_packet(self, packet):
         sent = self._socket.send(packet)
         if sent != len(packet):
             raise OSError(f"FDX datagram sent partially: {sent}/{len(packet)} bytes")

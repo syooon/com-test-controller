@@ -27,11 +27,17 @@ class FdxControllerTests(unittest.TestCase):
 
         def serve():
             try:
-                for _ in range(2):
+                for _ in range(4):
                     packet, peer = server.recvfrom(65535)
                     command_size, command_code = struct.unpack_from("<HH", packet, 16)
-                    received_commands.append(command_code)
-                    if command_code == 0x0006:
+                    if command_code in (0x0001, 0x0002):
+                        if command_size != 4:
+                            raise AssertionError(
+                                f"unexpected measurement command size={command_size}"
+                            )
+                        received_commands.append(command_code)
+                    elif command_code == 0x0006:
+                        received_commands.append(command_code)
                         group_id = struct.unpack_from("<H", packet, 20)[0]
                         server.sendto(
                             build_data_exchange(
@@ -44,7 +50,7 @@ class FdxControllerTests(unittest.TestCase):
                     elif command_code == 0x0005:
                         group_id, data_size = struct.unpack_from("<HH", packet, 20)
                         received_commands.append(
-                            (group_id, packet[24 : 24 + data_size])
+                            (command_code, group_id, packet[24 : 24 + data_size])
                         )
                     else:
                         raise AssertionError(
@@ -98,6 +104,10 @@ class FdxControllerTests(unittest.TestCase):
                         "settings": {"default_timeout_ms": 1000},
                         "steps": [
                             {
+                                "type": "start_measurement",
+                                "sender": "fdx_tx",
+                            },
+                            {
                                 "type": "send_fdx",
                                 "sender": "fdx_tx",
                                 "group_id": 2,
@@ -109,6 +119,10 @@ class FdxControllerTests(unittest.TestCase):
                                 "group_id": 1,
                                 "data_hex": response_data.hex(),
                                 "timeout_ms": 1000,
+                            },
+                            {
+                                "type": "stop_measurement",
+                                "sender": "fdx_tx",
                             },
                         ],
                     }
@@ -160,9 +174,36 @@ class FdxControllerTests(unittest.TestCase):
         server_thread.join(timeout=2)
         self.assertFalse(server_thread.is_alive())
         self.assertFalse(server_error)
-        self.assertEqual(received_commands[0], 0x0005)
-        self.assertEqual(received_commands[1], (2, b"\x01\x02\x03"))
-        self.assertEqual(received_commands[2], 0x0006)
+        self.assertEqual(
+            received_commands,
+            [
+                0x0001,
+                (0x0005, 2, b"\x01\x02\x03"),
+                0x0006,
+                0x0002,
+            ],
+        )
+
+    def test_fdx_template_uses_chapter_four_bytearray_example(self):
+        repository_root = Path(__file__).resolve().parents[1]
+        config = load_config(
+            repository_root / "configs" / "fdx-template.json",
+            explicit=True,
+        )
+        scenario = json.loads(
+            (repository_root / "scenarios" / "fdx-system-variables-template.json")
+            .read_text(encoding="utf-8")
+        )
+
+        validate_scenario(scenario, config)
+        send_step = next(step for step in scenario["steps"] if step["type"] == "send_fdx")
+        wait_step = next(
+            step for step in scenario["steps"] if step["type"] == "wait_for_fdx"
+        )
+        self.assertEqual(send_step["group_id"], 7)
+        self.assertEqual(send_step["data_hex"], "050000001122334455000000")
+        self.assertEqual(wait_step["group_id"], 7)
+        self.assertEqual(wait_step["data_hex"], send_step["data_hex"])
 
 
 if __name__ == "__main__":

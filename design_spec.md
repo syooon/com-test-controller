@@ -1,0 +1,239 @@
+# 通信シナリオ制御システム 設計書
+
+## 1. 概要
+
+本システムは、JSONシナリオに従って通信機器との送受信を実行するPythonアプリケーションです。通信方式は、シリアルポートとVector CANoe FDX（UDP）に対応します。シナリオを実行する`controler.py`が設定とシナリオを読み込み、事前検証、通信、ログ出力、子プロセスの終了処理を管理します。
+
+Serial通信では、senderとreceiverを必要な台数だけ子プロセスとして起動します。FDX通信は子プロセスを起動せず、controllerからCANoeへ直接UDP通信します。1つのシナリオ内で複数のsender/receiverを使い、通信方式を組み合わせることができます。
+
+## 2. 全体アーキテクチャ
+
+```mermaid
+flowchart LR
+    Operator["利用者"]
+    CLI["CLI<br/>--profile / --config / --scenario"]
+    Config["config.json<br/>機器・通信設定"]
+    Scenario["scenario.json<br/>実行ステップ"]
+    Controller["controler.py<br/>ControlRunner / 検証 / 実行"]
+    TCPServer["ReceiverTCPServer<br/>Serial受信通知を受付"]
+    Queues["receiver別の受信キュー"]
+    Sender["serial/sender.py<br/>Serial sender子プロセス"]
+    Receiver["serial/receiver.py<br/>Serial receiver子プロセス"]
+    Notifier["ControlNotifier"]
+    Serial["シリアルポート"]
+    DUT["通信対象機器"]
+    FDX["FdxClient<br/>controller内"]
+    CANoe["Vector CANoe<br/>FDX UDP endpoint"]
+    Logs["実行単位のログフォルダ"]
+
+    Operator --> CLI
+    CLI --> Config
+    CLI --> Scenario
+    Config --> Controller
+    Scenario --> Controller
+
+    Controller <-->|"TCP コマンド / 応答"| Sender
+    Sender -->|"Serial TX"| Serial
+    Serial --> DUT
+    DUT --> Serial
+    Serial -->|"Serial RX"| Receiver
+    Receiver --> Notifier
+    Notifier -->|"TCP JSON: name + hex"| TCPServer
+    TCPServer --> Queues
+    Queues --> Controller
+
+    Controller --> FDX
+    FDX <-->|"UDP DataExchange / DataRequest"| CANoe
+
+    Controller --> Logs
+    Sender --> Logs
+    Receiver --> Logs
+    FDX --> Logs
+```
+
+### コンポーネントの役割
+
+| コンポーネント | 役割 |
+| :--- | :--- |
+| `controler.py` | CLI、設定・シナリオの読み込みと検証、ステップ実行、Serial子プロセス管理、FDX UDPクライアント管理、実行ログ管理 |
+| `serial/sender.py` | TCPコマンドを受け取り、シリアルポートへテキストまたはファイル内容を送信 |
+| `serial/receiver.py` | シリアル受信、LF単位の分割、受信ログ記録、controllerへのTCP通知 |
+| `fdx.py` | FDX UDPパケットの生成・解析とCANoe向けUDPクライアント |
+| `common.py` | 設定値検証、JSON読み込み、相対パス解決、ログハンドラー生成 |
+
+FDXのみを使う構成ではSerial用子プロセスとSerial用TCPサーバーは起動しません。Serial receiverが1台以上ある場合にのみ、controller側で`ReceiverTCPServer`を起動します。
+
+## 3. 設定とプロファイル
+
+### 3.1 プロファイル構成
+
+通信環境ごとに`profiles/<profile-name>/`を作成します。環境設定は1つの`config.json`で共有し、シナリオは`scenarios/`に複数配置します。送信ファイルはシナリオ間で共有できます。
+
+```text
+profiles/
+└── basic-serial/
+    ├── config.json
+    ├── scenarios/
+    │   ├── basic-communication.json
+    │   └── another-scenario.json
+    └── send_files/
+        └── send_commands.txt
+```
+
+プロファイルとシナリオを指定して実行します。
+
+```bash
+uv run com-test-controller --profile basic-serial --scenario scenarios/basic-communication.json
+```
+
+プロファイル指定時、`--scenario`の相対パスはプロファイルフォルダを基準に解決します。プロファイル外を指すパスは指定できません。プロファイルを使わず、設定ファイルとシナリオを個別に指定する既存形式も利用できます。
+
+```bash
+uv run com-test-controller --config config.json --scenario scenario.json
+```
+
+`send_file.file`の相対パスは、選択したシナリオJSONのあるディレクトリを基準に解決します。そのため、`scenarios/basic-communication.json`から`send_files/send_commands.txt`を参照する場合は、`../send_files/send_commands.txt`と指定します。
+
+### 3.2 統合設定ファイル
+
+統合設定のルートには`control`、`senders`、`receivers`を指定します。`sender` / `receiver`の単数形および名前をキーにするオブジェクト形式も受け付けます。配列形式では各要素の`name`が必須で、重複名はエラーです。未知の設定キーや不正な型・値は読み込み時にエラーになります。
+
+`control.base_dir`および各sender / receiverの`base_dir`が相対パスの場合は、設定ファイルのあるディレクトリを基準に解決します。`control.base_dir`が`null`の場合も設定ファイルのあるディレクトリを使用します。`log_dir`と`log_file`は各項目の説明に記載した基準ディレクトリから解決します。
+
+#### `control`
+
+| キー | 既定値 | 説明 |
+| :--- | :--- | :--- |
+| `base_dir` | `null` | 制御ログと子プロセス起動時の作業ディレクトリの基準 |
+| `sender_host` / `sender_port` | `127.0.0.1` / `5000` | 個別senderのTCP接続先が省略された場合の既定値 |
+| `control_host` / `control_port` | `127.0.0.1` / `5001` | Serial receiverからの通知を受けるcontroller側TCP待受先 |
+| `startup_timeout` | `10`秒 | Serial senderの起動・接続待ち上限 |
+| `shutdown_timeout` | `5`秒 | 子プロセス終了待ち上限 |
+| `connect_timeout` | `3`秒 | senderへのTCP接続タイムアウト |
+| `default_send_timeout` | `30`秒 | シナリオの送信タイムアウト既定値 |
+| `log_dir` | `logs` | 実行ログの親ディレクトリ |
+| `log_file` | `control.log` | 制御ログ名。相対パスは`log_dir`基準 |
+
+#### `senders`
+
+各senderは`name`で識別し、`transport`は省略時に`serial`です。FDX senderは`transport: "fdx"`とし、`fdx_host`と`fdx_port`を指定します。FDXの接続先IPアドレスとUDPポートはsenderごとに設定できます。
+
+| キー | 適用先 | 説明 |
+| :--- | :--- | :--- |
+| `transport` | 全sender | `serial`または`fdx`。既定値は`serial` |
+| `base_dir` | 全sender | 相対パス基準。`null`なら設定ファイルのあるディレクトリ |
+| `serial_port`, `baudrate` | Serial | シリアルデバイスと通信速度 |
+| `serial_timeout`, `write_timeout` | Serial | シリアル読み書きタイムアウト（秒） |
+| `tcp_host`, `tcp_port` | Serial | controllerから接続するsender TCP待受先 |
+| `tcp_backlog`, `tcp_accept_timeout` | Serial | TCP接続待ち行列とacceptタイムアウト |
+| `chunk_size` | Serial | シリアル送信チャンクサイズ |
+| `fdx_host`, `fdx_port` | FDX | CANoeのIPv4アドレスとFDX UDPポート |
+| `log_dir`, `log_file` | 全sender | senderログ設定。実行時は実行ログフォルダに集約 |
+
+Serial senderの`tcp_host`と`tcp_port`は省略可能で、`control.sender_host`と`control.sender_port`を使用します。FDX senderでは`fdx_host`と`fdx_port`が必須です。
+
+#### `receivers`
+
+各receiverも`name`で識別し、`transport`は省略時に`serial`です。`base_dir`、`log_dir`、`log_file`は必須です。通信方式ごとの必須項目は次のとおりです。
+
+| キー | 適用先 | 説明 |
+| :--- | :--- | :--- |
+| `port`, `baudrate`, `timeout` | Serial | シリアルデバイス、通信速度、読み込みタイムアウト（秒） |
+| `control_host`, `control_port` | Serial | controller側のTCP通知先 |
+| `notify_timeout` | Serial | 通知接続タイムアウト（秒） |
+| `fdx_host`, `fdx_port` | FDX | CANoeのIPv4アドレスとFDX UDPポート |
+
+FDX receiverでは`fdx_host`と`fdx_port`が必須です。Serial専用キーとFDX専用キーは、それぞれ該当する通信方式でのみ必須になります。
+
+#### パスとログ
+
+- sender / receiverの相対`log_dir`は各要素の`base_dir`基準、相対`log_file`は解決後の`log_dir`基準です。
+- `send_file.file`はシナリオJSONのディレクトリ基準です。
+- 各実行で`control.log_dir/<scenario-stem>_<YYYYMMDDHHMMSS>/`を作成します。制御ログ、Serial sender/receiverログ、FDXデータログをこの実行フォルダにまとめます。
+
+## 4. シナリオ仕様
+
+シナリオJSONのルートは、任意の`name`、任意の`settings`、必須の`steps`配列から構成されます。シナリオは実行前に全体を検証し、通信方式とステップの組み合わせ、必須項目、型、値域、ファイルの存在などを確認します。
+
+| `type` | 必須項目 | 主な任意項目 | 動作 |
+| :--- | :--- | :--- | :--- |
+| `comment` | なし | `text` | 制御ログにコメントを記録 |
+| `send_text` | `text` | `sender`, `repeat`, `interval_ms`, `timeout_ms` | Serial senderへテキストを送り、応答を待つ |
+| `send_file` | `file` | `sender`, `encoding`, `timeout_ms` | テキストファイルを指定Serial senderへ送る |
+| `send_fdx` | `group_id`, `data_hex` | `sender` | FDX DataExchangeをUDP送信する |
+| `wait` | `milliseconds` | なし | 中断可能な待機 |
+| `wait_for` | `text` | `receiver`, `match`, `timeout_ms`, `on_timeout` | Serial受信キューのテキストを照合する |
+| `wait_for_fdx` | `group_id`, `data_hex` | `receiver`, `timeout_ms`, `on_timeout` | FDX DataRequestを送り、応答データを照合する |
+| `clear_rx` | なし | `receiver` | 指定receiverまたは全receiverの受信キューを消去する |
+
+`send_text` / `send_file`はSerial sender専用、`send_fdx`はFDX sender専用です。同様に`wait_for`はSerial receiver専用、`wait_for_fdx`はFDX receiver専用です。対象が複数ある場合は`sender`または`receiver`の指定が必要です。
+
+#### 共通設定と値
+
+- `settings.stop_on_error`: ステップ失敗時にシナリオを停止するか。既定値は`true`。
+- `settings.default_timeout_ms`: 受信待ちの既定タイムアウト。既定値は`10000`ミリ秒。
+- `settings.send_timeout_ms`: `send_text` / `send_file`の既定タイムアウト。省略時は`control.default_send_timeout`（秒）をミリ秒に換算。
+- `send_text.repeat`: 1以上の整数、既定値は`1`。`interval_ms`は繰り返し間の待ち時間で、既定値は`0`。
+- `send_text.timeout_ms` / `send_file.timeout_ms`: 正の数値（ミリ秒）。
+- `wait_for.match`: `exact`、`contains`、`regex`のいずれか。既定値は`exact`。
+- `wait_for.timeout_ms`: 0以上の数値。`0`の場合も受信キュー内のデータを確認。
+- `wait_for_fdx.timeout_ms`: 正の数値。省略時は`settings.default_timeout_ms`。
+- `on_timeout`: `stop`または`continue`。既定値は`stop`。
+- `send_fdx` / `wait_for_fdx`の`group_id`は0–65535、`data_hex`は16進数で表す生バイト列。
+
+実際のFDX payloadサイズと構造はCANoe側FDX Descriptionに合わせます。本アプリはFDX Description XMLを読み込みません。またCANoe計測の開始・停止も行わないため、計測を開始した状態で実行します。
+
+## 5. 通信プロトコル
+
+### 5.1 ControllerからSerial sender
+
+ControllerはsenderごとにTCP接続を再利用し、UTF-8の1行コマンドを送ります。TCP待受先はsenderの`tcp_host` / `tcp_port`です。senderはシリアル操作をロックで直列化し、各コマンドに対して1行の応答を返します。
+
+| 項目 | 形式 |
+| :--- | :--- |
+| 要求 | `<command> [args...]\n` |
+| 成功応答 | `OK: <message>\n` |
+| 失敗応答 | `ERROR: <message>\n` |
+
+`send_text`は`send <text>`、`send_file`は`sendfile <path> [--encoding <name>]`に変換されます。senderはシリアル書き込みと`flush()`完了後に成功応答を返します。`SenderClient`は送信前に接続状態を確認し、接続エラー時は1回再接続を試します。応答タイムアウト時は実行結果が不明なためコマンドを再送せず、接続を閉じます。
+
+### 5.2 Serial receiverからController
+
+receiverはシリアル入力をLF単位で分割し、各行を受信データログに記録します。Controllerへの通知は、receiver名と元データの16進表現を含むUTF-8 JSON行です。
+
+```json
+{"name":"receiver1","hex":"3132330a"}
+```
+
+`ReceiverHandler`はJSONとフィールドを検証し、hexをバイト列に戻してUTF-8（不正バイトは置換）でデコードし、末尾のCR/LFを除去してreceiver別キューに格納します。receiverのTCP notifierは接続を再利用し、通知失敗時に1回再接続して再送します。
+
+### 5.3 ControllerからCANoe FDX
+
+FDX通信はUDPです。`FdxClient`が設定された`fdx_host` / `fdx_port`に接続し、`send_fdx`ではDataExchange（command `0x0005`）、`wait_for_fdx`ではDataRequest（command `0x0006`）を使用します。DataError（`0x0007`）はプロトコルエラーとして扱います。パケット生成・解析は`fdx.py`が担当し、ネットワーク接続先はsender / receiverの設定から渡されます。
+
+UDP送信にはSerial senderのような処理完了応答がないため、`send_fdx`は送信後のACKを待ちません。`wait_for_fdx`はDataRequestを繰り返し、指定group IDの応答データが期待バイト列と一致するまで待機します。
+
+## 6. 起動・終了フロー
+
+1. CLI引数を解析します。プロファイル形式では`--profile`と`--scenario`、直接指定形式では`--config`と`--scenario`を使用します。
+2. 統合設定を読み込み、ログフォルダとロガーを準備します。
+3. シナリオを読み込み、通信方式やステップ、参照ファイルを事前検証します。
+4. Serial receiverが存在する場合はcontroller側TCPサーバーを起動します。
+5. Serial sender子プロセスを起動し、TCP接続と`ping`応答を確認します。
+6. Serial receiver子プロセスを起動し、生存を確認します。
+7. シナリオのステップを順に実行します。FDXクライアントは最初の対象ステップで生成します。
+8. 成功・失敗・割り込みのいずれの場合も、Serial子プロセス、FDXクライアント、TCPサーバー、一時設定ファイルをクリーンアップします。
+
+`SIGINT` / `SIGTERM`による割り込みでは実行を中断して終了処理を行います。Serial senderは`--server-only`で起動され、子プロセスの停止時にTCPサーバーを終了してシリアルポートを閉じます。receiverは受信ループ終了時に残余バッファをログへ記録し、notifierとシリアルポートを閉じます。
+
+## 7. ログ
+
+各実行でシナリオファイル名と時刻を含むフォルダを`control.log_dir`配下に作成します。`prepare_run_logs()`が制御・sender・receiverのログ先をそのフォルダにまとめ、FDXデータログも同じ実行フォルダに出力します。
+
+| ログ | 内容 |
+| :--- | :--- |
+| 設定された制御ログファイル名 | JSON配列。各要素にtimestamp、level、messageを記録し、例外時はexceptionも記録。起動・終了、ステップ、送受信、タイムアウト、実行結果を含む |
+| sender設定の`log_file`名 | Serial送信データまたはFDX送信payload |
+| receiver設定の`log_file`名 | Serial受信データまたはFDX受信payload |
+
+実行ログは`.gitignore`によりGitの追跡対象外です。

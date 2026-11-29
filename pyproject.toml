@@ -7,10 +7,14 @@ authors = [
     { name = "Nishihara Sho", email = "nsyo11232413@gmail.com" }
 ]
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "pyserial>=3.5",
+]
 
 [project.scripts]
 com-test-controller = "com_test_controller:main"
+com-test-controller-sender = "com_test_controller.serial.sender:cli_main"
+com-test-controller-receiver = "com_test_controller.serial.receiver:cli_main"
 
 [build-system]
 requires = ["hatchling"]

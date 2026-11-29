@@ -1,0 +1,75 @@
+{
+  "control": {
+    "base_dir": ".",
+    "control_host": "127.0.0.1",
+    "control_port": 5001,
+    "startup_timeout": 10,
+    "shutdown_timeout": 5,
+    "connect_timeout": 3,
+    "default_send_timeout": 30,
+    "log_dir": "logs",
+    "log_file": "control.json"
+  },
+  "senders": [
+    {
+      "name": "target1_sender",
+      "transport": "serial",
+      "base_dir": null,
+      "serial_port": "/tmp/ttyV0",
+      "baudrate": 115200,
+      "serial_timeout": 1,
+      "write_timeout": 10,
+      "tcp_host": "127.0.0.1",
+      "tcp_port": 5000,
+      "tcp_backlog": 5,
+      "tcp_accept_timeout": 1.0,
+      "log_dir": "logs",
+      "log_file": "target1_sender.log",
+      "chunk_size": 4096
+    },
+    {
+      "name": "target2_sender",
+      "transport": "serial",
+      "base_dir": null,
+      "serial_port": "/tmp/ttyV2",
+      "baudrate": 115200,
+      "serial_timeout": 1,
+      "write_timeout": 10,
+      "tcp_host": "127.0.0.1",
+      "tcp_port": 5002,
+      "tcp_backlog": 5,
+      "tcp_accept_timeout": 1.0,
+      "log_dir": "logs",
+      "log_file": "target2_sender.log",
+      "chunk_size": 4096
+    }
+  ],
+  "receivers": [
+    {
+      "name": "target1_receiver",
+      "transport": "serial",
+      "base_dir": ".",
+      "port": "/tmp/ttyV1",
+      "baudrate": 115200,
+      "timeout": 1,
+      "log_dir": "logs",
+      "log_file": "target1_receiver.log",
+      "control_host": "127.0.0.1",
+      "control_port": 5001,
+      "notify_timeout": 3
+    },
+    {
+      "name": "target2_receiver",
+      "transport": "serial",
+      "base_dir": ".",
+      "port": "/tmp/ttyV3",
+      "baudrate": 115200,
+      "timeout": 1,
+      "log_dir": "logs",
+      "log_file": "target2_receiver.log",
+      "control_host": "127.0.0.1",
+      "control_port": 5001,
+      "notify_timeout": 3
+    }
+  ]
+}

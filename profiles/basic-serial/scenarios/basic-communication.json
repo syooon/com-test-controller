@@ -1,0 +1,94 @@
+{
+  "name": "基本通信テスト",
+  "settings": {
+    "stop_on_error": true,
+    "default_timeout_ms": 10000
+  },
+  "steps": [
+    {
+      "type": "comment",
+      "text": "基本通信テスト開始"
+    },
+    {
+      "type": "clear_rx"
+    },
+    {
+      "type": "send_text",
+      "sender": "target1_sender",
+      "text": "1"
+    },
+    {
+      "type": "send_text",
+      "sender": "target1_sender",
+      "text": "2"
+    },
+    {
+      "type": "send_text",
+      "sender": "target1_sender",
+      "text": "3"
+    },
+    {
+      "type": "send_text",
+      "sender": "target1_sender",
+      "text": "4"
+    },
+    {
+      "type": "send_text",
+      "sender": "target1_sender",
+      "text": "5"
+    },
+    {
+      "type": "send_file",
+      "sender": "target2_sender",
+      "file": "../send_files/send_commands.txt",
+      "timeout_ms": 30000
+    },
+    {
+      "type": "wait",
+      "milliseconds": 5500
+    },
+    {
+      "type": "send_text",
+      "sender": "target1_sender",
+      "text": "6"
+    },
+    {
+      "type": "send_text",
+      "sender": "target1_sender",
+      "text": "7"
+    },
+    {
+      "type": "send_text",
+      "sender": "target1_sender",
+      "text": "8"
+    },
+    {
+      "type": "send_text",
+      "sender": "target1_sender",
+      "text": "9"
+    },
+    {
+      "type": "send_text",
+      "sender": "target1_sender",
+      "text": "9"
+    },
+    {
+      "type": "send_text",
+      "sender": "target1_sender",
+      "text": "10"
+    },
+    {
+      "type": "wait_for",
+      "receiver": "target1_receiver",
+      "text": "9",
+      "match": "exact",
+      "timeout_ms": 10000,
+      "on_timeout": "stop",
+      "success_message": "OK"
+    },
+    {
+      "type": "comment",
+      "text": "基本通信テスト終了"
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "name": "複数Serial receiverの同時待機",
+  "settings": {
+    "stop_on_error": true,
+    "default_timeout_ms": 10000
+  },
+  "steps": [
+    {
+      "type": "comment",
+      "text": "receiver別の受信キューをクリア"
+    },
+    {
+      "type": "clear_rx"
+    },
+    {
+      "type": "send_text",
+      "sender": "target1_sender",
+      "text": "ready-a"
+    },
+    {
+      "type": "send_text",
+      "sender": "target2_sender",
+      "text": "ready-b"
+    },
+    {
+      "type": "wait_for_all",
+      "checks": [
+        {
+          "receiver": "target1_receiver",
+          "text": "ready-a",
+          "match": "exact"
+        },
+        {
+          "receiver": "target2_receiver",
+          "text": "ready-b",
+          "match": "exact"
+        }
+      ],
+      "timeout_ms": 10000,
+      "on_timeout": "stop"
+    },
+    {
+      "type": "comment",
+      "text": "両方のreceiverで期待したデータを確認"
+    }
+  ]
+}

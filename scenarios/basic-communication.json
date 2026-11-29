@@ -40,7 +40,7 @@
     {
       "type": "send_file",
       "sender": "target2_sender",
-      "file": "../../send_files/send_commands.txt",
+      "file": "../send_files/send_commands.txt",
       "timeout_ms": 30000
     },
     {

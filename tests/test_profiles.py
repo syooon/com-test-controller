@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from com_test_controller.controler import (
+from com_test_controller.controller import (
     ControlRunner,
     load_config,
     load_scenario,
@@ -33,7 +33,7 @@ class ProfileSelectionTests(unittest.TestCase):
         self.assertEqual(config_path, root / "configs/serial-test.json")
         self.assertEqual(
             scenario_path,
-            root / "scenarios/serial-test/check.json",
+            root / "scenarios/check.json",
         )
 
     def test_explicit_config_and_scenario_paths_remain_supported(self):
@@ -85,6 +85,12 @@ class ProfileSelectionTests(unittest.TestCase):
         config = load_config(config_path, explicit=True)
         scenario = load_scenario(scenario_path)
 
+        self.assertEqual(
+            scenario_path,
+            Path(__file__).resolve().parents[1]
+            / "scenarios/basic-communication.json",
+        )
+        self.assertEqual(config.log_file.name, "controller_log.json")
         validate_scenario(
             scenario,
             config,

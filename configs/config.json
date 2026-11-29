@@ -8,7 +8,7 @@
     "connect_timeout_ms": 3000,
     "default_send_timeout_ms": 30000,
     "log_dir": "logs",
-    "log_file": "control.json"
+    "log_file": "controller_log.json"
   },
   "senders": [
     {

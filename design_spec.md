@@ -2,7 +2,7 @@
 
 ## 1. 概要
 
-本システムは、JSONシナリオに従って通信機器との送受信を実行するPythonアプリケーションです。通信方式は、シリアルポートとVector CANoe FDX（UDP）に対応します。シナリオを実行する`controler.py`が設定とシナリオを読み込み、事前検証、通信、ログ出力、子プロセスの終了処理を管理します。
+本システムは、JSONシナリオに従って通信機器との送受信を実行するPythonアプリケーションです。通信方式は、シリアルポートとVector CANoe FDX（UDP）に対応します。シナリオを実行する`controller.py`が設定とシナリオを読み込み、事前検証、通信、ログ出力、子プロセスの終了処理を管理します。
 
 Serial通信では、senderとreceiverを必要な台数だけ子プロセスとして起動します。FDX通信は子プロセスを起動せず、controllerからCANoeへ直接UDP通信します。1つのシナリオ内で複数のsender/receiverを使い、通信方式を組み合わせることができます。
 
@@ -14,7 +14,7 @@ flowchart LR
     CLI["CLI<br/>--profile / --config / --scenario"]
     Config["configs/*.json<br/>機器・通信設定"]
     Scenario["scenarios/**/*.json<br/>実行ステップ"]
-    Controller["controler.py<br/>ControlRunner / 検証 / 実行"]
+    Controller["controller.py<br/>ControlRunner / 検証 / 実行"]
     TCPServer["ReceiverTCPServer<br/>Serial受信通知を受付"]
     Queues["receiver別の受信キュー"]
     Sender["serial/sender.py<br/>Serial sender子プロセス"]
@@ -55,7 +55,7 @@ flowchart LR
 
 | コンポーネント | 役割 |
 | :--- | :--- |
-| `controler.py` | CLI、設定・シナリオの読み込みと検証、ステップ実行、Serial子プロセス管理、FDX UDPクライアント管理、実行ログ管理 |
+| `controller.py` | CLI、設定・シナリオの読み込みと検証、ステップ実行、Serial子プロセス管理、FDX UDPクライアント管理、実行ログ管理 |
 | `serial/sender.py` | TCPコマンドを受け取り、シリアルポートへテキストまたはファイル内容を送信 |
 | `serial/receiver.py` | シリアル受信、設定された改行コード単位の分割、受信ログ記録、controllerへのTCP通知 |
 | `serial/line_endings.py` | CR / LF / CRLFのバイト表現、受信データの区切り処理 |
@@ -70,7 +70,7 @@ FDXのみを使う構成ではSerial用子プロセスとSerial用TCPサーバ�
 
 ### 3.1 プロファイル構成
 
-JSON形式の設定ファイルは`configs/`、シナリオファイルは`scenarios/`で管理します。プロファイルごとに`configs/<profile-name>.json`と`scenarios/<profile-name>/`を用意します。送信ファイルはJSONファイルとは分けて管理します。
+JSON形式の設定ファイルは`configs/`、シナリオファイルは`scenarios/`直下で管理します。プロファイルは`configs/<profile-name>.json`で設定を選び、シナリオは`scenarios/`内から選択します。送信ファイルはJSONファイルとは分けて管理します。
 
 ```text
 configs/
@@ -78,9 +78,8 @@ configs/
 └── basic-serial.json
 scenarios/
 ├── scenario.json
-└── basic-serial/
-    ├── basic-communication.json
-    └── another-scenario.json
+├── basic-communication.json
+└── wait-for-all.json
 send_files/
 └── send_commands.txt
 ```
@@ -91,13 +90,13 @@ send_files/
 uv run com-test-controller --profile basic-serial --scenario basic-communication.json
 ```
 
-プロファイル指定時、設定は`configs/<profile-name>.json`から読み込みます。`--scenario`の相対パスは`scenarios/<profile-name>/`を基準に解決します。プロファイル外を指すパスは指定できません。プロファイルを使わず、設定ファイルとシナリオを個別に指定する形式も利用できます。
+プロファイル指定時、設定は`configs/<profile-name>.json`から読み込みます。`--scenario`の相対パスは`scenarios/`を基準に解決し、同フォルダー外を指すパスは指定できません。プロファイルを使わず、設定ファイルとシナリオを個別に指定する形式も利用できます。
 
 ```bash
 uv run com-test-controller --config configs/config.json --scenario scenarios/scenario.json
 ```
 
-送信ファイルは共通の`send_files/`に配置できます。`send_file.file`の相対パスは、選択したシナリオJSONのあるディレクトリを基準に解決します。`scenarios/scenario.json`から`send_files/send_commands.txt`を参照する場合は`../send_files/send_commands.txt`、`scenarios/basic-serial/basic-communication.json`からは`../../send_files/send_commands.txt`と指定します。
+送信ファイルは共通の`send_files/`に配置できます。`send_file.file`の相対パスは、選択したシナリオJSONのあるディレクトリを基準に解決します。`scenarios/`直下のシナリオから`send_files/send_commands.txt`を参照する場合は`../send_files/send_commands.txt`と指定します。
 
 ### 3.2 統合設定ファイル
 
@@ -117,7 +116,7 @@ uv run com-test-controller --config configs/config.json --scenario scenarios/sce
 | `connect_timeout_ms` | `3000` | senderへのTCP接続タイムアウト |
 | `default_send_timeout_ms` | `30000` | シナリオの送信タイムアウト既定値 |
 | `log_dir` | `logs` | 実行ログの親ディレクトリ |
-| `log_file` | `control.log` | 制御ログ名。相対パスは`log_dir`基準 |
+| `log_file` | `controller_log.json` | 制御ログ名。相対パスは`log_dir`基準 |
 
 #### `senders`
 
@@ -170,6 +169,7 @@ FDX receiverでは`fdx_host`と`fdx_port`が必須です。Serial専用キーと
 | `send_fdx` | `group_id`, `data_hex` | `sender` | FDX DataExchangeをUDP送信する |
 | `wait` | `milliseconds` | なし | 中断可能な待機 |
 | `wait_for` | `text` | `receiver`, `match`, `timeout_ms`, `on_timeout` | Serial受信キューのテキストを照合する |
+| `wait_for_all` | `checks`（receiverとtextを含む2件以上） | `timeout_ms`, `on_timeout` | 複数Serial receiverの条件を共通タイムアウトで同時に照合する |
 | `wait_for_fdx` | `group_id`, `data_hex` | `receiver`, `timeout_ms`, `on_timeout` | FDX DataRequestを送り、応答データを照合する |
 | `clear_rx` | なし | `receiver` | 指定receiverまたは全receiverの受信キューを消去する |
 
@@ -184,9 +184,25 @@ FDX receiverでは`fdx_host`と`fdx_port`が必須です。Serial専用キーと
 - `send_text.timeout_ms` / `send_file.timeout_ms`: 正の数値（ミリ秒）。
 - `wait_for.match`: `exact`、`contains`、`regex`のいずれか。既定値は`exact`。
 - `wait_for.timeout_ms`: 0以上の数値。`0`の場合も受信キュー内のデータを確認。
+- `wait_for_all.checks`: receiverごとの`{"receiver": "...", "text": "...", "match": "exact"}`条件の配列。各receiver名は一意で、すべての条件が一致すると成功します。`timeout_ms`は全receiverで共有する期限です。
+- `wait_for_all.timeout_ms`: 0以上の数値。`0`の場合も各receiverの受信キュー内データを確認。
 - `wait_for_fdx.timeout_ms`: 正の数値。省略時は`settings.default_timeout_ms`。
 - `on_timeout`: `stop`または`continue`。既定値は`stop`。
 - `send_fdx` / `wait_for_fdx`の`group_id`は0–65535、`data_hex`は16進数で表す生バイト列。
+
+複数のSerial receiverをまとめて待つ場合は、次のように指定します。receiverごとの受信データは個別のキューに保持され、すべての条件を同じタイムアウト期限で照合します。
+
+```json
+{
+  "type": "wait_for_all",
+  "checks": [
+    {"receiver": "receiver_a", "text": "OK"},
+    {"receiver": "receiver_b", "text": "READY", "match": "contains"}
+  ],
+  "timeout_ms": 10000,
+  "on_timeout": "stop"
+}
+```
 
 実際のFDX payloadサイズと構造はCANoe側FDX Descriptionに合わせます。本アプリはFDX Description XMLを読み込みません。またCANoe計測の開始・停止も行わないため、計測を開始した状態で実行します。
 

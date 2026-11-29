@@ -21,6 +21,7 @@ uv run python -m unittest discover -s tests -v
 ```bash
 uv run python -m unittest discover -s tests -p test_fdx.py -v
 uv run python -m unittest discover -s tests -p test_profiles.py -v
+uv run python -m unittest discover -s tests -p test_wait_for_all.py -v
 ```
 
 構文チェックも行う場合:
@@ -36,17 +37,19 @@ uv run python -m compileall -q src tests
 | ファイル | テスト数 | 検証内容 |
 | :--- | ---: | :--- |
 | `tests/test_common.py` | 1 | console / fileログの日時が`秒.ミリ秒`形式で一度だけ出力されること |
-| `tests/test_fdx.py` | 4 | FDX DataExchange生成・解析、DataRequest生成、不正署名の拒否、UDP応答データの取得 |
+| `tests/test_fdx.py` | 5 | FDX DataExchange生成・解析、DataRequest生成、不正署名の拒否、UDP応答データの取得、UDPペイロード上限の検証 |
 | `tests/test_fdx_controller.py` | 1 | ControllerシナリオからFDX送信・DataRequest・応答照合までをローカルUDPモックで統合検証。送受信ログも確認 |
 | `tests/test_profiles.py` | 5 | プロファイルとシナリオのパス解決、既存の明示パス指定、プロファイル外パスの拒否、`basic-serial`設定・シナリオ検証、`send_file.file`のシナリオ基準解決 |
 | `tests/test_serial_line_endings.py` | 7 | Serial senderの送信改行、ファイル送信改行、receiverの分割、設定値の検証と既定値 |
 | `tests/test_timeout_units.py` | 4 | config JSONのミリ秒指定が実行時の秒単位タイムアウトへ正しく変換されること、sender単体設定パスの必須化 |
+| `tests/test_wait_for_all.py` | 4 | 複数Serial receiverの条件を1つの共通期限で待ち、待機前にキューへ到着済みのデータを照合すること、未一致時のタイムアウト、receiver重複拒否と後続stepの検証 |
 
 ## 4. テストの分離と副作用
 
 - FDX統合テストは`127.0.0.1`の一時UDPポートを使い、CANoeや実ネットワークを必要としません。
+- `wait_for_all`テストはreceiver別キューにテストデータを直接投入して待機処理を確認します。実際のSerial receiverプロセスやシリアルポートを起動するものではありません。
 - 設定ファイル、シナリオ、ログ出力の一時データは`TemporaryDirectory`内に作成し、テスト後に削除します。
-- プロファイル検証テストは、`configs/basic-serial.json`と`scenarios/basic-serial/`を読み込みます。そのため、リポジトリルートで実行し、これらのファイルを維持してください。
+- プロファイル検証テストは、`configs/basic-serial.json`と`scenarios/basic-communication.json`を読み込みます。そのため、リポジトリルートで実行し、これらのファイルを維持してください。
 - `unittest`ではSerial sender / receiverのプロセス起動やシリアル通信を実行しません。実機を使わないSerialのプロセス間通信確認は、次の手動スモークテストで行えます。
 
 ## 5. 実機を使わないSerialスモークテスト

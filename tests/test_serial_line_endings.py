@@ -5,7 +5,7 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import Mock, patch
 
-from com_test_controller.controler import load_config
+from com_test_controller.controller import load_config
 from com_test_controller.serial.line_endings import (
     LINE_ENDING_BYTES,
     get_line_ending_bytes,

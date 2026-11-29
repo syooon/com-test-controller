@@ -54,7 +54,7 @@ DEFAULT_CONTROL_CONFIG = {
     "connect_timeout_ms": 3000,
     "default_send_timeout_ms": 30000,
     "log_dir": "logs",
-    "log_file": "control.log",
+    "log_file": "controller_log.json",
 }
 
 DEFAULT_SENDER_CONFIG = {
@@ -861,6 +861,66 @@ def validate_scenario(
                     f"step {index}: wait_for.on_timeoutはstopまたはcontinueです"
                 )
 
+        elif step_type == "wait_for_all":
+            _reject_legacy_time_keys(
+                step,
+                {"timeout": "timeout_ms"},
+                f"step {index}: wait_for_all",
+            )
+            checks = step.get("checks")
+            if not isinstance(checks, list) or len(checks) < 2:
+                raise ValueError(
+                    f"step {index}: wait_for_all.checksは2件以上必要です"
+                )
+
+            checked_receivers = set()
+            for check_index, check in enumerate(checks, start=1):
+                if not isinstance(check, dict):
+                    raise ValueError(
+                        f"step {index}: wait_for_all.checks[{check_index}]"
+                        "はJSONオブジェクトにしてください"
+                    )
+
+                receiver_name = _validate_target_transport(
+                    check,
+                    "receiver",
+                    config.receivers,
+                    index,
+                    "serial",
+                )
+                if receiver_name in checked_receivers:
+                    raise ValueError(
+                        f"step {index}: wait_for_all.checksにreceiver "
+                        f"'{receiver_name}'が重複しています"
+                    )
+                checked_receivers.add(receiver_name)
+
+                check_path = f"step {index}: wait_for_all.checks[{check_index}]"
+                if "text" not in check:
+                    raise ValueError(f"{check_path}.textは必須です")
+                expected = require_str(check["text"], f"{check_path}.text")
+                match_type = check.get("match", "exact")
+                if match_type not in ("exact", "contains", "regex"):
+                    raise ValueError(
+                        f"{check_path}.matchはexact、contains、regexの"
+                        "いずれかにしてください"
+                    )
+                if match_type == "regex":
+                    re.compile(expected)
+
+            if "timeout_ms" in step:
+                require_number(
+                    step["timeout_ms"],
+                    f"step {index}: wait_for_all.timeout_ms",
+                    allow_zero=True,
+                )
+
+            on_timeout = step.get("on_timeout", "stop")
+            if on_timeout not in ("stop", "continue"):
+                raise ValueError(
+                    f"step {index}: wait_for_all.on_timeoutはstopまたはcontinueです"
+                )
+
         elif step_type == "wait_for_fdx":
             _validate_target_transport(
                 step, "receiver", config.receivers, index, "fdx"
@@ -1187,7 +1247,7 @@ def start_process(module_name, name, cwd, extra_args=None):
         cwd=cwd,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
-        stderr=None,  # controler.pyのコンソールへ出力
+        stderr=None,  # controller.pyのコンソールへ出力
     )
 
 
@@ -1718,6 +1778,79 @@ class ControlRunner:
             f"受信待ちがタイムアウトしました [{receiver_name}]: {expected!r}"
         )
 
+    def execute_wait_for_all(self, step, default_timeout_ms):
+        checks = {check["receiver"]: check for check in step["checks"]}
+        pending = dict(checks)
+        timeout = step.get("timeout_ms", default_timeout_ms) / 1000
+        deadline = time.monotonic() + timeout
+        on_timeout = step.get("on_timeout", "stop")
+        drain_initial_queues = timeout == 0
+
+        logger.info(
+            "[WAIT_FOR_ALL] receivers=%s timeout=%.3f",
+            sorted(pending),
+            timeout,
+        )
+
+        while pending and not self.stop_event.is_set():
+            made_progress = False
+
+            for receiver_name in list(pending):
+                target_queue = self.received_queues[receiver_name]
+                check = pending[receiver_name]
+
+                while True:
+                    if not drain_initial_queues and time.monotonic() >= deadline:
+                        break
+                    try:
+                        received_at, received = target_queue.get_nowait()
+                    except queue.Empty:
+                        break
+
+                    made_progress = True
+                    if is_match(
+                        received,
+                        check["text"],
+                        check.get("match", "exact"),
+                    ):
+                        logger.info(
+                            "[WAIT_FOR_ALL] [%s] matched: %r",
+                            receiver_name,
+                            received,
+                        )
+                        del pending[receiver_name]
+                        break
+
+                    logger.info(
+                        "[WAIT_FOR_ALL] [%s] mismatch: received_at=%s text=%r",
+                        receiver_name,
+                        format_time(received_at),
+                        received,
+                    )
+
+            if not pending:
+                return True
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if not made_progress:
+                self.stop_event.wait(min(remaining, 0.05))
+            drain_initial_queues = False
+
+        if self.stop_event.is_set():
+            raise InterruptedError("シナリオが中断されました")
+
+        logger.error(
+            "[WAIT_FOR_ALL] timeout: pending receivers=%s",
+            sorted(pending),
+        )
+        if on_timeout == "continue":
+            return False
+        raise TimeoutError(
+            f"複数receiverの受信待ちがタイムアウトしました: {sorted(pending)}"
+        )
+
     def execute_wait_for_fdx(self, step, default_timeout_ms):
         receiver_name = step.get("receiver")
         if receiver_name is None:
@@ -1825,6 +1958,9 @@ class ControlRunner:
 
             elif step_type == "wait_for":
                 self.execute_wait_for(step, default_timeout_ms, index)
+
+            elif step_type == "wait_for_all":
+                self.execute_wait_for_all(step, default_timeout_ms)
 
             elif step_type == "wait_for_fdx":
                 self.execute_wait_for_fdx(step, default_timeout_ms)
@@ -2115,14 +2251,14 @@ def parse_args(argv=None):
 
     selection.add_argument(
         "--profile",
-        help="load configs/<name>.json and scenarios from scenarios/<name>/",
+        help="load configs/<name>.json and scenarios from scenarios/",
     )
 
     parser.add_argument(
         "-s",
         "--scenario",
         type=Path,
-        help="scenario JSON file; with --profile, relative to scenarios/<profile>/",
+        help="scenario JSON file; with --profile, relative to scenarios/",
     )
 
     args = parser.parse_args(argv)
@@ -2147,17 +2283,14 @@ def resolve_paths(args):
         repository_dir = Path.cwd().resolve()
         configs_dir = (repository_dir / "configs").resolve()
         scenarios_dir = (repository_dir / "scenarios").resolve()
-        scenario_dir = (scenarios_dir / args.profile).resolve()
-        if not scenario_dir.is_relative_to(scenarios_dir):
-            raise ValueError(f"不正なプロファイル名です: {args.profile}")
 
         scenario_path = Path(args.scenario).expanduser()
         if not scenario_path.is_absolute():
-            scenario_path = scenario_dir / scenario_path
+            scenario_path = scenarios_dir / scenario_path
         scenario_path = scenario_path.resolve()
-        if not scenario_path.is_relative_to(scenario_dir):
+        if not scenario_path.is_relative_to(scenarios_dir):
             raise ValueError(
-                f"プロファイル外のシナリオは指定できません: {args.scenario}"
+                f"scenarios外のシナリオは指定できません: {args.scenario}"
             )
 
         return configs_dir / f"{args.profile}.json", scenario_path

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from com_test_controller.controler import load_config
+from com_test_controller.controller import load_config
 from com_test_controller.serial.receiver import load_config as load_receiver_config
 from com_test_controller.serial.sender import load_config as load_sender_config
 

@@ -7,7 +7,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from com_test_controller.controler import (
+from com_test_controller.controller import (
     ControlRunner,
     load_config,
     validate_scenario,

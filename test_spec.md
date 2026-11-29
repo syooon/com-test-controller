@@ -2,7 +2,7 @@
 
 ## 1. 目的と実行環境
 
-この文書は、`tests/`にある自動テストの対象範囲、実行方法、未検証範囲を説明します。テストにはPython標準ライブラリの`unittest`を使用し、テスト専用の追加依存はありません。
+この文書は、`tests/`にある自動テストの対象範囲、実行方法、未検証範囲を説明します。テストランナーに`pytest`を使用し、既存の`unittest.TestCase`形式のテストもpytestから実行します。
 
 - Python 3.11以上
 - `uv run`でプロジェクト依存関係を含む環境を使用
@@ -12,22 +12,13 @@
 全テストを実行します。
 
 ```bash
-uv run python -m unittest discover -s tests -v
+uv run pytest -v
 ```
 
-特定ファイルだけ実行する場合は、`-p`でテストファイルを選択します。
-リポジトリルート以外から実行するときは、`--project`と`-s`にリポジトリの絶対パスを指定します。
+特定ファイルだけ実行する場合:
 
 ```bash
-uv run python -m unittest discover -s tests -p test_fdx.py -v
-uv run python -m unittest discover -s tests -p test_fdx_description.py -v
-uv run python -m unittest discover -s tests -p test_profiles.py -v
-uv run python -m unittest discover -s tests -p test_wait_for_all.py -v
-```
-
-```bash
-uv run --project /path/to/com-test-controller python -m unittest discover \
-  -s /path/to/com-test-controller/tests -p 'test_fdx*.py' -v
+uv run pytest tests/test_validation.py -v
 ```
 
 構文チェックも行う場合:
@@ -36,7 +27,7 @@ uv run --project /path/to/com-test-controller python -m unittest discover \
 uv run python -m compileall -q src tests
 ```
 
-成功時、unittestの最後に実行件数と`OK`が表示されます。テスト件数は追加・変更に応じて変わります。
+成功時、pytestの最後に成功件数が表示されます。テスト件数は追加・変更に応じて変わります。
 
 ## 3. テスト一覧
 
@@ -49,6 +40,7 @@ uv run python -m compileall -q src tests
 | `tests/test_profiles.py` | 5 | プロファイルとシナリオのパス解決、既存の明示パス指定、プロファイル外パスの拒否、`basic-serial`設定・シナリオ検証、`send_file.file`のシナリオ基準解決 |
 | `tests/test_serial_line_endings.py` | 7 | Serial senderの送信改行、ファイル送信改行、receiverの分割、設定値の検証と既定値 |
 | `tests/test_timeout_units.py` | 8 | `ControlConfig`がcontrollerタイムアウトをミリ秒単位で保持し、ソケット・送信・起動待ち・子プロセス終了の各境界で秒へ変換すること、sender / receiver設定のミリ秒変換、sender単体設定パスの必須化 |
+| `tests/test_validation.py` | 34 | 数値・整数の型、境界値、負数許可、非有限値、不正入力の検証 |
 | `tests/test_wait_for_all.py` | 4 | 複数Serial receiverの条件を1つの共通期限で待ち、待機前にキューへ到着済みのデータを照合すること、未一致時のタイムアウト、receiver重複拒否と後続stepの検証 |
 
 ## 4. テストの分離と副作用

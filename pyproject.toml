@@ -19,3 +19,8 @@ com-test-controller-receiver = "com_test_controller.serial.receiver:cli_main"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]

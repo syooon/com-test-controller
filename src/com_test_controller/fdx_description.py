@@ -1,6 +1,7 @@
 import math
 import struct
 import xml.etree.ElementTree as ET
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -18,8 +19,6 @@ _FIXED_FIELD_FORMATS = {
     "float32": ("f", 4),
     "float64": ("d", 8),
 }
-
-
 @dataclass(frozen=True)
 class FdxField:
     identifier: str
@@ -126,7 +125,14 @@ class FdxDescription:
         except KeyError as exc:
             raise ValueError(f"FDX Description has no datagroup {group_id}") from exc
 
-    def normalize_values(self, group_id, values, *, require_all=False):
+    def normalize_values(
+        self,
+        group_id: int,
+        values: Mapping[str, object] | None,
+        *,
+        require_all: bool = False,
+    ) -> dict[str, int | float | str]:
+        """Validate and normalize values according to the group's field types."""
         group = self.get_group(group_id)
         if not isinstance(values, dict) or not values:
             raise ValueError("FDX field values must be a non-empty object")
@@ -146,22 +152,40 @@ class FdxDescription:
         normalized = {}
         for field_id, value in values.items():
             field = fields_by_id[field_id]
-            encoded = _encode_field(field, value, "<")
-            if field.field_type == "bytearray":
-                (array_size,) = struct.unpack_from("<I", encoded)
-                normalized[field_id] = encoded[4 : 4 + array_size].hex()
-            else:
-                field_format = _FIXED_FIELD_FORMATS[field.field_type][0]
-                normalized[field_id] = struct.unpack("<" + field_format, encoded)[0]
+            normalized[field_id] = _normalize_field_value(field, value)
         return normalized
 
-    def encode_group(self, group_id, values, byte_order="little"):
-        endian = _validate_byte_order(byte_order)
+    def encode_group(
+        self,
+        group_id: int,
+        values: Mapping[str, object] | None,
+        byte_order: str = "little",
+    ) -> bytes:
+        """Normalize values and encode them into a datagroup payload."""
         normalized = self.normalize_values(group_id, values, require_all=True)
+        return self.encode_normalized_group(group_id, normalized, byte_order)
+
+    def encode_normalized_group(
+        self,
+        group_id: int,
+        values: dict[str, int | float | str],
+        byte_order: str = "little",
+    ) -> bytes:
+        """Encode values already returned by normalize_values."""
+        endian = _validate_byte_order(byte_order)
         group = self.get_group(group_id)
+        fields_by_id = {field.identifier: field for field in group.fields}
+        if not isinstance(values, dict) or values.keys() != fields_by_id.keys():
+            raise ValueError(
+                f"FDX datagroup {group_id} requires normalized values for all fields"
+            )
         payload = bytearray(group.size)
         for field in group.fields:
-            encoded = _encode_field(field, normalized[field.identifier], endian)
+            encoded = _encode_normalized_field(
+                field,
+                values[field.identifier],
+                endian,
+            )
             payload[field.offset : field.offset + field.size] = encoded
         return bytes(payload)
 
@@ -191,7 +215,7 @@ class FdxDescription:
         return values
 
 
-def _encode_field(field, value, endian):
+def _normalize_field_value(field: FdxField, value: object) -> int | float | str:
     if field.field_type == "bytearray":
         if isinstance(value, str):
             try:
@@ -211,18 +235,64 @@ def _encode_field(field, value, endian):
                 f"FDX bytearray field {field.identifier!r} exceeds "
                 f"{field.size - 4} data bytes"
             )
+        return data.hex()
+
+    if field.field_type.startswith("float"):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"FDX field {field.identifier!r} must be a number")
+        try:
+            normalized_value = float(value)
+        except OverflowError as exc:
+            raise ValueError(
+                f"FDX field {field.identifier!r} value is out of range for "
+                f"{field.field_type}"
+            ) from exc
+        if not math.isfinite(normalized_value):
+            raise ValueError(f"FDX field {field.identifier!r} must be finite")
+        if field.field_type == "float32":
+            try:
+                normalized_value = struct.unpack(
+                    "<f",
+                    struct.pack("<f", normalized_value),
+                )[0]
+            except (OverflowError, struct.error) as exc:
+                raise ValueError(
+                    f"FDX field {field.identifier!r} value is out of range for "
+                    f"{field.field_type}"
+                ) from exc
+        return normalized_value
+
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"FDX field {field.identifier!r} must be an integer")
+    bit_count = field.size * 8
+    if field.field_type.startswith("uint"):
+        minimum, maximum = 0, 2**bit_count - 1
+    else:
+        minimum, maximum = -(2 ** (bit_count - 1)), 2 ** (bit_count - 1) - 1
+    if not minimum <= value <= maximum:
+        raise ValueError(
+            f"FDX field {field.identifier!r} value is out of range for "
+            f"{field.field_type}"
+        )
+    return value
+
+
+def _encode_normalized_field(
+    field: FdxField,
+    value: int | float | str,
+    endian: str,
+) -> bytes:
+    if field.field_type == "bytearray":
+        if not isinstance(value, str):
+            raise ValueError(
+                f"Normalized FDX bytearray field {field.identifier!r} must be hex text"
+            )
+        data = bytes.fromhex(value)
         return struct.pack(endian + "I", len(data)) + data + bytes(
             field.size - 4 - len(data)
         )
 
     field_format = _FIXED_FIELD_FORMATS[field.field_type][0]
-    if field.field_type.startswith("float"):
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError(f"FDX field {field.identifier!r} must be a number")
-        if isinstance(value, float) and not math.isfinite(value):
-            raise ValueError(f"FDX field {field.identifier!r} must be finite")
-    elif isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"FDX field {field.identifier!r} must be an integer")
     try:
         return struct.pack(endian + field_format, value)
     except (OverflowError, struct.error) as exc:

@@ -39,4 +39,28 @@
       <identifier>PayloadBeta</identifier>
     </item>
   </datagroup>
+  <datagroup groupID="301" size="35">
+    <identifier>TestNumericBoundaryGroup</identifier>
+    <item type="int8" size="1" offset="0">
+      <identifier>Signed8</identifier>
+    </item>
+    <item type="uint16" size="2" offset="1">
+      <identifier>Unsigned16</identifier>
+    </item>
+    <item type="int32" size="4" offset="3">
+      <identifier>Signed32</identifier>
+    </item>
+    <item type="int64" size="8" offset="7">
+      <identifier>Signed64</identifier>
+    </item>
+    <item type="float32" size="4" offset="15">
+      <identifier>SingleValue</identifier>
+    </item>
+    <item type="float64" size="8" offset="19">
+      <identifier>DoubleValue</identifier>
+    </item>
+    <item type="uint64" size="8" offset="27">
+      <identifier>Unsigned64</identifier>
+    </item>
+  </datagroup>
 </canoefdxdescription>

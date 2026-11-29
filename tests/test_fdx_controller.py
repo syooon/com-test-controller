@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from com_test_controller.controller import (
     ControlRunner,
@@ -19,6 +20,7 @@ from com_test_controller.fdx import (
     build_fdx_command,
     max_fdx_data_size,
 )
+from com_test_controller.fdx_description import FdxDescription
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 FIXTURE_DESCRIPTION = FIXTURES_DIR / "fdx-description-test.xml"
@@ -50,6 +52,34 @@ class FdxControllerTests(unittest.TestCase):
             config.receivers["test_receiver"]["fdx_description"],
             str(FIXTURE_DESCRIPTION),
         )
+
+    def test_field_validation_does_not_encode_or_build_packets(self):
+        config = load_config(
+            FIXTURES_DIR / "fdx-controller-config.json",
+            explicit=True,
+        )
+        scenario = json.loads(
+            (FIXTURES_DIR / "fdx-controller-scenario.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        original_scenario = json.loads(json.dumps(scenario))
+
+        with (
+            patch.object(FdxDescription, "encode_group") as encode_group,
+            patch("com_test_controller.controller.build_fdx_command") as build_command,
+            patch("com_test_controller.controller.build_datagram") as build_datagram,
+        ):
+            validate_scenario(
+                scenario,
+                config,
+                scenario_dir=FIXTURES_DIR,
+            )
+
+        self.assertEqual(scenario, original_scenario)
+        encode_group.assert_not_called()
+        build_command.assert_not_called()
+        build_datagram.assert_not_called()
 
     def test_scenario_sends_and_requests_fdx_data(self):
         response_data = b"\x99\x88"
@@ -479,12 +509,22 @@ class FdxControllerTests(unittest.TestCase):
             config_path.write_text(json.dumps(config), encoding="utf-8")
             scenario_path.write_text(json.dumps(scenario), encoding="utf-8")
             runner = ControlRunner(load_config(config_path, explicit=True))
+            normalization_calls = []
+            original_normalize = FdxDescription.normalize_values
+
+            def track_normalize(description, *args, **kwargs):
+                normalization_calls.append(args[0])
+                return original_normalize(description, *args, **kwargs)
+
             try:
-                self.assertEqual(runner.run(scenario_path), 0)
+                with patch.object(FdxDescription, "normalize_values", track_normalize):
+                    self.assertEqual(runner.run(scenario_path), 0)
             finally:
                 for handler in list(logging.getLogger("control").handlers):
                     handler.close()
                     logging.getLogger("control").removeHandler(handler)
+
+            self.assertEqual(normalization_calls, [101, 102])
 
         server_thread.join(timeout=2)
         self.assertFalse(server_thread.is_alive())

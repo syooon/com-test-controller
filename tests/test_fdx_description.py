@@ -2,6 +2,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from com_test_controller.fdx_description import FdxDescription, load_fdx_description
 
@@ -39,6 +40,24 @@ class FdxDescriptionTests(unittest.TestCase):
         self.assertEqual(payload, bytes.fromhex("bffe010378563412"))
         self.assertEqual(self.description.decode_group(101, payload), values)
 
+    def test_encode_group_normalizes_values_once(self):
+        values = {
+            "InputCount": 1,
+            "InputEnabled": 1,
+            "InputKind": 3,
+            "InputToken": 4,
+        }
+        normalize_values = self.description.normalize_values
+
+        with patch.object(
+            self.description,
+            "normalize_values",
+            wraps=normalize_values,
+        ) as normalize:
+            self.description.encode_group(101, values)
+
+        normalize.assert_called_once_with(101, values, require_all=True)
+
     def test_encodes_bytearrays_with_size_prefix_and_padding(self):
         values = {
             "PayloadAlpha": "a1b2",
@@ -55,6 +74,71 @@ class FdxDescriptionTests(unittest.TestCase):
             self.description.decode_group(201, payload),
             values,
         )
+
+    def test_normalizes_numeric_boundaries_without_mutating_input(self):
+        values = {
+            "Signed8": -128,
+            "Unsigned16": 65535,
+            "Signed32": -(2**31),
+            "Signed64": -(2**63),
+            "SingleValue": 0.1,
+            "DoubleValue": 2,
+            "Unsigned64": 2**64 - 1,
+        }
+        original_values = values.copy()
+
+        normalized = self.description.normalize_values(301, values, require_all=True)
+
+        self.assertEqual(values, original_values)
+        self.assertEqual(
+            normalized,
+            {
+                **values,
+                "SingleValue": 0.10000000149011612,
+                "DoubleValue": 2.0,
+            },
+        )
+        self.assertEqual(
+            self.description.encode_group(301, values),
+            bytes.fromhex(
+                "80ffff000000800000000000000080cdcccc3d"
+                "0000000000000040ffffffffffffffff"
+            ),
+        )
+        self.assertEqual(
+            self.description.encode_group(301, values, "big"),
+            bytes.fromhex(
+                "80ffff8000000080000000000000003dcccccd"
+                "4000000000000000ffffffffffffffff"
+            ),
+        )
+
+    def test_normalization_is_idempotent_for_canonical_values(self):
+        values = {"PayloadAlpha": bytes.fromhex("A1B2")}
+        original_values = values.copy()
+
+        normalized = self.description.normalize_values(201, values)
+
+        self.assertEqual(values, original_values)
+        self.assertEqual(normalized, {"PayloadAlpha": "a1b2"})
+        self.assertEqual(self.description.normalize_values(201, normalized), normalized)
+
+    def test_rejects_invalid_numeric_types_and_ranges_during_normalization(self):
+        invalid_values = (
+            (301, {"Signed8": -129}, "out of range"),
+            (301, {"Unsigned16": 65536}, "out of range"),
+            (301, {"Unsigned64": 2**64}, "out of range"),
+            (301, {"Signed8": True}, "must be an integer"),
+            (301, {"SingleValue": True}, "must be a number"),
+            (301, {"SingleValue": 3.5e38}, "out of range"),
+            (301, {"DoubleValue": float("inf")}, "must be finite"),
+            (301, {"DoubleValue": float("nan")}, "must be finite"),
+        )
+
+        for group_id, values, message in invalid_values:
+            with self.subTest(values=values):
+                with self.assertRaisesRegex(ValueError, message):
+                    self.description.normalize_values(group_id, values)
 
     def test_big_endian_uses_protocol_byte_order_for_values_and_array_sizes(self):
         values = {

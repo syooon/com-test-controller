@@ -767,10 +767,10 @@ def _reject_legacy_time_keys(values, key_map, location):
             )
 
 
-def validate_scenario(
+def _validate_and_normalize_scenario(
     scenario, config, default_send_timeout_ms=None, scenario_dir=None
 ):
-    """シナリオ全体を実行前に検証する(Fail-Fast)"""
+    """Validate a scenario and retain normalized FDX field values in a copy."""
 
     settings = scenario.get("settings", {})
 
@@ -805,7 +805,15 @@ def validate_scenario(
 
     receiver_names = set(config.receivers.keys())
 
-    for index, step in enumerate(scenario["steps"], start=1):
+    normalized_scenario = {
+        **scenario,
+        "steps": [
+            dict(step) if isinstance(step, dict) else step
+            for step in scenario["steps"]
+        ],
+    }
+
+    for index, step in enumerate(normalized_scenario["steps"], start=1):
         if not isinstance(step, dict):
             raise ValueError(
                 f"step {index}: 各steps要素はJSONオブジェクトにしてください"
@@ -936,33 +944,14 @@ def validate_scenario(
                 endpoint_config,
                 f"step {index}: send_fdx_fields",
             )
-            values = description.normalize_values(
+            step["_normalized_fdx_values"] = description.normalize_values(
                 group_id,
                 step.get("values"),
                 require_all=True,
             )
-            data = description.encode_group(
-                group_id,
-                values,
-                endpoint_config.get("fdx_byte_order", "little"),
-            )
-            if len(data) > _fdx_max_data_size(endpoint_config):
+            group = description.get_group(group_id)
+            if group.size > _fdx_max_data_size(endpoint_config):
                 raise ValueError(f"step {index}: send_fdx_fieldsのデータが長すぎます")
-            command = build_fdx_command(
-                "data_exchange",
-                byte_order=endpoint_config.get("fdx_byte_order", "little"),
-                group_id=group_id,
-                data=data,
-            )
-            try:
-                build_datagram(
-                    [command],
-                    transport=endpoint_config.get("fdx_transport", "udp"),
-                    byte_order=endpoint_config.get("fdx_byte_order", "little"),
-                    address_family=_fdx_address_family(endpoint_config),
-                )
-            except ValueError as exc:
-                raise ValueError(f"step {index}: {exc}") from exc
 
         elif step_type == "send_fdx_commands":
             sender_name = _validate_target_transport(
@@ -1302,11 +1291,11 @@ def validate_scenario(
                 endpoint_config,
                 f"step {index}: wait_for_fdx_fields",
             )
-            expected = description.normalize_values(
+            step["_normalized_fdx_values"] = description.normalize_values(
                 group_id,
                 step.get("expected"),
             )
-            if len(expected) != len(step["expected"]):
+            if len(step["_normalized_fdx_values"]) != len(step["expected"]):
                 raise ValueError(
                     f"step {index}: wait_for_fdx_fields.expectedは空にできません"
                 )
@@ -1393,6 +1382,20 @@ def validate_scenario(
 
         else:
             raise ValueError(f"step {index}: 未対応のステップです: {step_type}")
+
+    return normalized_scenario
+
+
+def validate_scenario(
+    scenario, config, default_send_timeout_ms=None, scenario_dir=None
+):
+    """シナリオ全体を実行前に検証する(Fail-Fast)"""
+    _validate_and_normalize_scenario(
+        scenario,
+        config,
+        default_send_timeout_ms=default_send_timeout_ms,
+        scenario_dir=scenario_dir,
+    )
 
 
 # ============================================================
@@ -2098,9 +2101,9 @@ class ControlRunner:
             )
         endpoint_config = self.config.senders[sender_name]
         description = _fdx_description(endpoint_config, "send_fdx_fields")
-        data = description.encode_group(
+        data = description.encode_normalized_group(
             step["group_id"],
-            step["values"],
+            step["_normalized_fdx_values"],
             endpoint_config.get("fdx_byte_order", "little"),
         )
         self._fdx_client("sender", sender_name).send_data_exchange(
@@ -2540,7 +2543,7 @@ class ControlRunner:
         endpoint_config = self.config.receivers[receiver_name]
         description = _fdx_description(endpoint_config, "wait_for_fdx_fields")
         group_id = step["group_id"]
-        expected = description.normalize_values(group_id, step["expected"])
+        expected = step["_normalized_fdx_values"]
         timeout_ms = step.get("timeout_ms", default_timeout_ms)
         on_timeout = step.get("on_timeout", "stop")
         deadline_ms = _monotonic_ms() + timeout_ms
@@ -2864,7 +2867,7 @@ class ControlRunner:
 
             scenario = load_scenario(scenario_path)
             self.scenario_dir = Path(scenario_path).resolve().parent
-            validate_scenario(
+            scenario = _validate_and_normalize_scenario(
                 scenario,
                 self.config,
                 scenario_dir=self.scenario_dir,
